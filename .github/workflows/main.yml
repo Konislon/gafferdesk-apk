@@ -16,20 +16,62 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-      - name: Install Capacitor & Sync Web Assets
+
+      - name: Generate Fresh Capacitor Android Project
         run: |
-          npm install
+          rm -rf android
+          npm install @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest
+          npx cap add android
           npx cap copy android
+
+      - name: Inject Native UDP Art-Net/sACN & Landscape Orientation
+        run: |
+          # 1. Фиксируем альбомный режим (landscape), микрофон и локальный UDP/HTTP в AndroidManifest.xml
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/<activity/<activity android:screenOrientation="landscape"/' "$MANIFEST"
+          sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
+          sed -i 's|</manifest>|    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n</manifest>|' "$MANIFEST"
+
+          # 2. Вшиваем нативный Java UDP Bridge в MainActivity.java для прямой отправки DMX по Wi-Fi
+          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
+          PKG_LINE=$(head -n 1 "$MAIN_ACT")
+          cat << 'EOF' > "$MAIN_ACT"
+          PKG_PLACEHOLDER
+          import android.os.Bundle;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import com.getcapacitor.BridgeActivity;
+          import java.net.DatagramPacket;
+          import java.net.DatagramSocket;
+          import java.net.InetAddress;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  this.bridge.getWebView().addJavascriptInterface(new Object() {
+                      @JavascriptInterface
+                      public void sendUdp(String b64, String ip, int port) {
+                          new Thread(() -> {
+                              try (DatagramSocket s = new DatagramSocket()) {
+                                  s.setBroadcast(true);
+                                  byte[] d = Base64.decode(b64, Base64.DEFAULT);
+                                  s.send(new DatagramPacket(d, d.length, InetAddress.getByName(ip), port));
+                              } catch (Exception ignored) {}
+                          }).start();
+                      }
+                  }, "NativeDmx");
+              }
+          }
+          EOF
+          sed -i "s|PKG_PLACEHOLDER|$PKG_LINE|" "$MAIN_ACT"
+
       - name: Build Android APK
         run: |
           cd android
-          gradle wrapper --gradle-version 8.11.1 || true
-          if [ -f "./gradlew" ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug
-          else
-            gradle assembleDebug
-          fi
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
       - name: Upload APK
         uses: actions/upload-artifact@v5
         with:
