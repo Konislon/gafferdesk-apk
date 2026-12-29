@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: '22'
+          node-version: '24'
       - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -26,13 +26,11 @@ jobs:
 
       - name: Inject Native UDP Art-Net/sACN & Landscape Orientation
         run: |
-          # 1. Фиксируем альбомный режим (landscape), микрофон и локальный UDP/HTTP в AndroidManifest.xml
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's/<activity/<activity android:screenOrientation="landscape"/' "$MANIFEST"
           sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
           sed -i 's|</manifest>|    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n</manifest>|' "$MANIFEST"
 
-          # 2. Вшиваем нативный Java UDP Bridge в MainActivity.java для прямой отправки DMX по Wi-Fi
           MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
           PKG_LINE=$(head -n 1 "$MAIN_ACT")
           cat << 'EOF' > "$MAIN_ACT"
