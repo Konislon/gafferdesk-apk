@@ -5,6 +5,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.util.Base64;
 
 import com.getcapacitor.JSObject;
@@ -32,6 +33,7 @@ public class DmxUdpPlugin extends Plugin {
     private WifiManager.MulticastLock multicastLock;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile boolean listening = false;
+    private Network boundNetwork = null;
 
     @Override
     public void load() {
@@ -51,33 +53,53 @@ public class DmxUdpPlugin extends Plugin {
         } catch (Exception ignored) {}
     }
 
-    private void bindToLocalWifiOrEthernet(DatagramSocket sock) {
+    private Network findWifiOrEthernetNetwork() {
         try {
             ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return;
+            if (cm == null) return null;
             for (Network net : cm.getAllNetworks()) {
                 NetworkCapabilities caps = cm.getNetworkCapabilities(net);
                 if (caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                         || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
-                    net.bindSocket(sock);
-                    return;
+                    return net;
                 }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void bindSocketToWifi(DatagramSocket sock) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network net = findWifiOrEthernetNetwork();
+            if (net != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && cm != null && !net.equals(boundNetwork)) {
+                    cm.bindProcessToNetwork(net);
+                    boundNetwork = net;
+                }
+                net.bindSocket(sock);
             }
         } catch (Exception ignored) {}
     }
 
     private synchronized void ensureSocket() {
         try {
+            Network curNet = findWifiOrEthernetNetwork();
+            if (socket != null && !socket.isClosed() && curNet != null && !curNet.equals(boundNetwork)) {
+                try { socket.close(); } catch (Exception ignored) {}
+                socket = null;
+            }
             if (socket == null || socket.isClosed()) {
                 socket = new DatagramSocket(null);
                 socket.setReuseAddress(true);
                 socket.setBroadcast(true);
+                // ВАЖНО: привязываем к Wi-Fi/Ethernet ДО вызова bind()
+                bindSocketToWifi(socket);
                 try {
                     socket.bind(new InetSocketAddress(6454));
                 } catch (Exception e) {
                     socket.bind(new InetSocketAddress(0));
                 }
-                bindToLocalWifiOrEthernet(socket);
             }
             if (!listening) {
                 listening = true;
@@ -103,19 +125,24 @@ public class DmxUdpPlugin extends Plugin {
         } catch (Exception ignored) {}
     }
 
-    private Set<String> getLocalBroadcasts() {
+    private Set<String> getTargetAddresses(String customIp, boolean includeBroadcasts) {
         Set<String> list = new HashSet<>();
-        list.add("255.255.255.255");
-        try {
-            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-            for (NetworkInterface ni : Collections.list(interfaces)) {
-                if (!ni.isUp() || ni.isLoopback()) continue;
-                for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
-                    InetAddress bcast = ia.getBroadcast();
-                    if (bcast != null) list.add(bcast.getHostAddress());
+        if (customIp != null && !customIp.trim().isEmpty()) {
+            list.add(customIp.trim());
+        }
+        if (includeBroadcasts) {
+            list.add("255.255.255.255");
+            try {
+                Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+                for (NetworkInterface ni : Collections.list(interfaces)) {
+                    if (!ni.isUp() || ni.isLoopback()) continue;
+                    for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                        InetAddress bcast = ia.getBroadcast();
+                        if (bcast != null) list.add(bcast.getHostAddress());
+                    }
                 }
-            }
-        } catch (Exception ignored) {}
+            } catch (Exception ignored) {}
+        }
         return list;
     }
 
@@ -124,24 +151,19 @@ public class DmxUdpPlugin extends Plugin {
         final String ip = call.getString("ip", "255.255.255.255");
         final int port = call.getInt("port", 6454);
         final String b64 = call.getString("data", "");
-        final boolean allBcast = call.getBoolean("broadcastAll", false);
+        final boolean allBcast = call.getBoolean("broadcastAll", true);
 
         executor.execute(() -> {
             try {
                 acquireMulticastLock();
                 ensureSocket();
                 byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-
-                if (allBcast || "255.255.255.255".equals(ip)) {
-                    for (String bIp : getLocalBroadcasts()) {
-                        try {
-                            InetAddress addr = InetAddress.getByName(bIp);
-                            socket.send(new DatagramPacket(bytes, bytes.length, addr, port));
-                        } catch (Exception ignored) {}
-                    }
-                } else {
-                    InetAddress addr = InetAddress.getByName(ip);
-                    socket.send(new DatagramPacket(bytes, bytes.length, addr, port));
+                Set<String> targets = getTargetAddresses(ip, allBcast);
+                for (String tIp : targets) {
+                    try {
+                        InetAddress addr = InetAddress.getByName(tIp);
+                        socket.send(new DatagramPacket(bytes, bytes.length, addr, port));
+                    } catch (Exception ignored) {}
                 }
                 call.resolve();
             } catch (Exception e) {

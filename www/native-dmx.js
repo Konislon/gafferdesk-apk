@@ -18,6 +18,15 @@
   const rdmDevMap = new Map();
   const listeners = new Set();
 
+  // Читаем всегда актуальную конфигурацию сети из localStorage (куда пишет UI)
+  function getActualNetCfg(){
+    try {
+      const saved = JSON.parse(localStorage.getItem('gd_net_cfg') || 'null');
+      if(saved && typeof saved === 'object') return saved;
+    } catch(e){}
+    return window.netCfg || { proto: 'artnet', ip: '255.255.255.255', univ: 0 };
+  }
+
   const toB64 = arr => {
     let s = '';
     for(let i = 0; i < arr.length; i++) s += String.fromCharCode(arr[i]);
@@ -42,7 +51,7 @@
   function sendNativeDMX(univ, chMap){
     const udp = getUdp();
     if(!udp) return;
-    const cfg = window.netCfg || { proto:'artnet', ip:'255.255.255.255', univ:0 };
+    const cfg = getActualNetCfg();
     const u = Number(univ !== undefined ? univ : cfg.univ) || 0;
     const targetIp = (cfg.ip || '255.255.255.255').trim();
 
@@ -53,14 +62,16 @@
       for(let i = 1; i <= 512; i++) sacnBuf[125 + i] = Math.min(255, Math.max(0, Math.round(chMap[i] || 0)));
       const mcast = `239.255.${(sU >> 8) & 0xff}.${sU & 0xff}`;
       const b64 = toB64(sacnBuf);
-      udp.send({ ip: mcast, port: 5568, data: b64 });
+      udp.send({ ip: mcast, port: 5568, data: b64, broadcastAll: false });
       if(targetIp && targetIp !== '255.255.255.255' && targetIp !== mcast){
-        udp.send({ ip: targetIp, port: 5568, data: b64 });
+        udp.send({ ip: targetIp, port: 5568, data: b64, broadcastAll: false });
       }
     } else {
       artBuf[14] = u & 0xff; artBuf[15] = (u >> 8) & 0xff;
       for(let i = 1; i <= 512; i++) artBuf[17 + i] = Math.min(255, Math.max(0, Math.round(chMap[i] || 0)));
-      udp.send({ ip: targetIp, port: 6454, data: toB64(artBuf), broadcastAll: targetIp === '255.255.255.255' });
+      const b64 = toB64(artBuf);
+      // Отправляем и по указанному IP, и широковещательно во все локальные Wi-Fi/Ethernet подсети
+      udp.send({ ip: targetIp || '255.255.255.255', port: 6454, data: b64, broadcastAll: true });
     }
   }
 
@@ -70,7 +81,8 @@
     const poll = new Uint8Array(14);
     [65,114,116,45,78,101,116,0].forEach((b,i)=>poll[i]=b);
     poll[8] = 0x00; poll[9] = 0x20; poll[11] = 14; poll[12] = 0x02;
-    udp.send({ ip: '255.255.255.255', port: 6454, data: toB64(poll), broadcastAll: true });
+    const cfg = getActualNetCfg();
+    udp.send({ ip: cfg.ip || '255.255.255.255', port: 6454, data: toB64(poll), broadcastAll: true });
   }
 
   function sendNativeRdmScan(univ){
@@ -81,7 +93,8 @@
     [65,114,116,45,78,101,116,0].forEach((b,i)=>req[i]=b);
     req[8] = 0x00; req[9] = 0x80; req[11] = 14;
     req[14] = (u >> 8) & 0xff; req[16] = 1; req[17] = u & 0xff;
-    udp.send({ ip: '255.255.255.255', port: 6454, data: toB64(req), broadcastAll: true });
+    const cfg = getActualNetCfg();
+    udp.send({ ip: cfg.ip || '255.255.255.255', port: 6454, data: toB64(req), broadcastAll: true });
   }
 
   function sendNativeRdmPkt(univ, uidHex, cc, pid, pData){
@@ -106,10 +119,10 @@
     for(let i = 0; i < 24 + pdl; i++) sum = (sum + pkt[o + i]) & 0xffff;
     pkt[o + 24 + pdl] = (sum >> 8) & 0xff;
     pkt[o + 25 + pdl] = sum & 0xff;
-    udp.send({ ip: '255.255.255.255', port: 6454, data: toB64(pkt), broadcastAll: true });
+    const cfg = getActualNetCfg();
+    udp.send({ ip: cfg.ip || '255.255.255.255', port: 6454, data: toB64(pkt), broadcastAll: true });
   }
 
-  // Слушаем входящие UDP-пакеты от Android-плагина (ArtPollReply, ArtTodData, ArtRdm)
   const hookRx = setInterval(() => {
     const udp = getUdp();
     if(!udp || !udp.addListener) return;
@@ -158,7 +171,6 @@
     });
   }, 200);
 
-  // Перехватываем WebSocket ДО запуска app.js, чтобы весь DMX, ArtPoll и RDM шли в нативный Android UDP
   const NativeBridgeWS = function(){
     this.readyState = 1;
     this.onopen = null;
@@ -170,6 +182,9 @@
       try {
         const d = JSON.parse(raw);
         if(d.type === 'SET') sendNativeDMX(d.u, d.ch);
+        else if(d.type === 'NET' && d.cfg){
+          localStorage.setItem('gd_net_cfg', JSON.stringify(d.cfg));
+        }
         else if(d.type === 'ART_POLL'){ artNodesMap.clear(); sendNativeArtPoll(); }
         else if(d.type === 'RDM_SCAN'){ rdmDevMap.clear(); sendNativeRdmScan(d.univ); }
         else if(d.type === 'RDM_SET_ADDR' && d.uid){

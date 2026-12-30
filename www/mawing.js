@@ -5399,3 +5399,81 @@
     }, 80);
   }, 600);
 })();
+
+
+// === ФИНАЛЬНАЯ ПОЛИРОВКА: УБИРАЕМ LIVE/AKAI + ЧИСТЫЙ РЯД НАД КЛАВИАТУРОЙ MA2 ===
+(function(){
+  const t = setInterval(() => {
+    const modeBar = document.getElementById('sidusModeSwitch');
+    const wing = document.getElementById('maWing');
+    if(!modeBar || !wing) return;
+    clearInterval(t);
+
+    // 1. Убираем LIVE и виртуальную консоль Akai — оставляем только EDIT | PATCH
+    localStorage.setItem('gd_sidus_mode', 'edit');
+    window.sidusLockMode = 'edit';
+    document.body.classList.remove('sidus-live');
+
+    const btnLive = document.getElementById('btnModeLive');
+    if(btnLive) btnLive.remove();
+    modeBar.style.gridTemplateColumns = '1fr 1fr';
+
+    const akaiConsole = document.getElementById('akaiCenterConsole');
+    if(akaiConsole) akaiConsole.remove();
+
+    const canvas = document.getElementById('layoutCanvas');
+    if(canvas){
+      canvas.style.display = 'block';
+      canvas.style.flex = '1 1 auto';
+      if(canvas.previousElementSibling) canvas.previousElementSibling.style.display = 'flex';
+    }
+
+    // 2. Убираем дубликат Backup и выравниваем блок над клавиатурой MA2
+    const allBackups = [...document.querySelectorAll('#maBackupWrap, #btnMaBackup')];
+    const rightP = wing.parentElement;
+    if(rightP){
+      [...rightP.children].forEach(el => {
+        if(el.id !== 'maTopRow' && /backup/i.test(el.textContent) && !el.contains(wing)){
+          el.remove();
+        }
+      });
+    }
+
+    // Гарантируем порядок над клавиатурой MA2: [Голос | RDM | Backup] -> [Текстовая команда] -> [Art-Net | MIDI] -> [MA2 Wing]
+    const topRow = document.getElementById('maTopRow');
+    const txtRow = document.getElementById('maTextCmdRow');
+    const connRow = document.getElementById('maConnRow');
+    const rdmBtn = document.getElementById('btnMaRdm');
+    const bWrap = document.getElementById('maBackupWrap');
+
+    if(topRow){
+      topRow.style.display = 'grid';
+      topRow.style.gridTemplateColumns = 'repeat(3, 1fr)';
+      topRow.style.gap = '4px';
+      topRow.style.marginBottom = '3px';
+      if(rdmBtn && rdmBtn.parentElement !== topRow) topRow.appendChild(rdmBtn);
+      if(bWrap && bWrap.parentElement !== topRow) topRow.appendChild(bWrap);
+      rightP.insertBefore(topRow, wing);
+    }
+    if(txtRow){
+      txtRow.style.marginBottom = '3px';
+      rightP.insertBefore(txtRow, wing);
+    }
+    if(connRow){
+      connRow.style.marginBottom = '3px';
+      rightP.insertBefore(connRow, wing);
+    }
+
+    // 3. Делаем верхний ряд кнопок над плотом максимально компактным, чтобы не упирался в края
+    const randBtn = document.getElementById('btnArrRand');
+    if(randBtn && randBtn.parentElement){
+      const box = randBtn.parentElement;
+      box.style.gap = '2px';
+      box.querySelectorAll('button').forEach(b => {
+        b.style.padding = '2px 4px';
+        b.style.minWidth = '22px';
+        b.style.fontSize = '10.5px';
+      });
+    }
+  }, 650);
+})();
