@@ -71,7 +71,7 @@
       for(let i = 1; i <= 512; i++) artBuf[17 + i] = Math.min(255, Math.max(0, Math.round(chMap[i] || 0)));
       const b64 = toB64(artBuf);
       // Отправляем и по указанному IP, и широковещательно во все локальные Wi-Fi/Ethernet подсети
-      udp.send({ ip: targetIp || '255.255.255.255', port: 6454, data: b64, broadcastAll: true });
+      udp.send({ ip: targetIp || '255.255.255.255', port: 6454, data: b64, broadcastAll: targetIp === '255.255.255.255' });
     }
   }
 
@@ -82,7 +82,7 @@
     [65,114,116,45,78,101,116,0].forEach((b,i)=>poll[i]=b);
     poll[8] = 0x00; poll[9] = 0x20; poll[11] = 14; poll[12] = 0x02;
     const cfg = getActualNetCfg();
-    udp.send({ ip: cfg.ip || '255.255.255.255', port: 6454, data: toB64(poll), broadcastAll: true });
+    udp.send({ ip: cfg.ip || '255.255.255.255', port: 6454, data: toB64(poll), broadcastAll: targetIp === '255.255.255.255' });
   }
 
   function sendNativeRdmScan(univ){
@@ -94,7 +94,7 @@
     req[8] = 0x00; req[9] = 0x80; req[11] = 14;
     req[14] = (u >> 8) & 0xff; req[16] = 1; req[17] = u & 0xff;
     const cfg = getActualNetCfg();
-    udp.send({ ip: cfg.ip || '255.255.255.255', port: 6454, data: toB64(req), broadcastAll: true });
+    udp.send({ ip: cfg.ip || '255.255.255.255', port: 6454, data: toB64(req), broadcastAll: targetIp === '255.255.255.255' });
   }
 
   function sendNativeRdmPkt(univ, uidHex, cc, pid, pData){
@@ -120,7 +120,7 @@
     pkt[o + 24 + pdl] = (sum >> 8) & 0xff;
     pkt[o + 25 + pdl] = sum & 0xff;
     const cfg = getActualNetCfg();
-    udp.send({ ip: cfg.ip || '255.255.255.255', port: 6454, data: toB64(pkt), broadcastAll: true });
+    udp.send({ ip: cfg.ip || '255.255.255.255', port: 6454, data: toB64(pkt), broadcastAll: targetIp === '255.255.255.255' });
   }
 
   const hookRx = setInterval(() => {
@@ -208,3 +208,4 @@
   NativeBridgeWS.OPEN = 1;
   window.WebSocket = NativeBridgeWS;
 })();
+
