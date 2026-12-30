@@ -1,77 +1,24 @@
 name: Build GafferDeskPro APK
-on:
-  push:
-    branches: [ main ]
-  workflow_dispatch:
-
+on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
-
-      - name: Generate Fresh Capacitor Android Project
+          java-version: '17'
+      - name: Sync www into Android assets
         run: |
-          rm -rf android
-          npm install @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest
-          npx cap add android
-          npx cap copy android
-
-      - name: Inject Native UDP Art-Net/sACN & Landscape Orientation
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<activity/<activity android:screenOrientation="landscape"/' "$MANIFEST"
-          sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
-          sed -i 's|</manifest>|    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n</manifest>|' "$MANIFEST"
-
-          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
-          PKG_LINE=$(head -n 1 "$MAIN_ACT")
-          cat << 'EOF' > "$MAIN_ACT"
-          PKG_PLACEHOLDER
-          import android.os.Bundle;
-          import android.util.Base64;
-          import android.webkit.JavascriptInterface;
-          import com.getcapacitor.BridgeActivity;
-          import java.net.DatagramPacket;
-          import java.net.DatagramSocket;
-          import java.net.InetAddress;
-
-          public class MainActivity extends BridgeActivity {
-              @Override
-              public void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  this.bridge.getWebView().addJavascriptInterface(new Object() {
-                      @JavascriptInterface
-                      public void sendUdp(String b64, String ip, int port) {
-                          new Thread(() -> {
-                              try (DatagramSocket s = new DatagramSocket()) {
-                                  s.setBroadcast(true);
-                                  byte[] d = Base64.decode(b64, Base64.DEFAULT);
-                                  s.send(new DatagramPacket(d, d.length, InetAddress.getByName(ip), port));
-                              } catch (Exception ignored) {}
-                          }).start();
-                      }
-                  }, "NativeDmx");
-              }
-          }
-          EOF
-          sed -i "s|PKG_PLACEHOLDER|$PKG_LINE|" "$MAIN_ACT"
-
-      - name: Build Android APK
+          mkdir -p android/app/src/main/assets/public
+          cp -r www/* android/app/src/main/assets/public/
+      - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v4
         with:
           name: GafferDeskPro-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
