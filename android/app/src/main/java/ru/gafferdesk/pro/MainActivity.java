@@ -1,13 +1,18 @@
 package ru.gafferdesk.pro;
 
-import android.content.Context;
+import android.content.*;
 import android.net.*;
 import android.net.wifi.WifiManager;
-import android.os.Bundle;
+import android.os.*;
+import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.*;
+import android.widget.Toast;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
+import java.io.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -112,6 +117,38 @@ public class MainActivity extends BridgeActivity {
         public String getStats() {
             String s = "IP: " + wifiIp() + " | TX: " + txC.get() + " | RX: " + rxC.get();
             return err.isEmpty() ? s : s + " (" + err + ")";
+        }
+
+        @JavascriptInterface
+        public void saveFile(String fileName, String content) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                        cv.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
+                        cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                        Uri uri = ctx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                        if (uri != null) { try (OutputStream os = ctx.getContentResolver().openOutputStream(uri)) { os.write(bytes); } }
+                    } else {
+                        File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                        if (!dl.exists()) dl.mkdirs();
+                        try (FileOutputStream fos = new FileOutputStream(new File(dl, fileName))) { fos.write(bytes); }
+                    }
+                    File tmp = new File(ctx.getCacheDir(), fileName);
+                    try (FileOutputStream fos = new FileOutputStream(tmp)) { fos.write(bytes); }
+                    Uri u = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", tmp);
+                    Intent sh = new Intent(Intent.ACTION_SEND);
+                    sh.setType("application/json");
+                    sh.putExtra(Intent.EXTRA_STREAM, u);
+                    sh.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    Toast.makeText(ctx, "Сохранено в Загрузки: " + fileName, Toast.LENGTH_LONG).show();
+                    Intent ch = Intent.createChooser(sh, "Сохранить или отправить шоу");
+                    ch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(ch);
+                } catch (Exception e) { Toast.makeText(ctx, "Ошибка: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+            });
         }
 
         @JavascriptInterface
