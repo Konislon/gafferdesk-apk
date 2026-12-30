@@ -501,3 +501,129 @@
     if(document.getElementById('centerPatchView').style.display === 'flex') window.renderSidusPatch();
   }, 500);
 })();
+
+// === УДАЛЕНИЕ ОКОШКА ШАГ И КНОПКИ OK ИЗ ПАНЕЛИ PATCH ===
+(function(){
+  const t = setInterval(() => {
+    const inp = document.getElementById('inpPatchStep');
+    const ok = document.getElementById('btnPatchStepApply');
+    if(!inp && !ok) return;
+    clearInterval(t);
+    if(inp) inp.remove();
+    if(ok) ok.remove();
+  }, 300);
+})();
+
+// === ПАНЕЛЬ RDM ВО ВКЛАДКЕ PATCH (ПОИСК, СМЕНА DMX-АДРЕСА, IDENTIFY, ИМПОРТ) ===
+(function(){
+  const t = setInterval(() => {
+    const tools = document.getElementById('centerPatchTools');
+    const centerPatch = document.getElementById('centerPatchView');
+    if(!tools || !centerPatch || document.getElementById('btnRdmScan')) return;
+    clearInterval(t);
+
+    const scanBtn = document.createElement('button');
+    scanBtn.id = 'btnRdmScan';
+    scanBtn.className = 'b';
+    scanBtn.textContent = '🔍 RDM Scan';
+    scanBtn.style.cssText = 'padding:6px 10px;font-size:11px;font-weight:800;color:#34c759;border-color:#34c759';
+    tools.prepend(scanBtn);
+
+    const rdmBox = document.createElement('div');
+    rdmBox.id = 'rdmDiscoveryBox';
+    rdmBox.style.cssText = 'display:none;flex-direction:column;gap:4px;background:#101418;border:1px solid #2c4a3e;border-radius:9px;padding:6px 8px;max-height:130px;overflow-y:auto';
+    centerPatch.insertBefore(rdmBox, document.getElementById('centerPatchTable'));
+
+    window.rdmFoundList = [];
+
+    window.renderRdmBox = function(){
+      const list = window.rdmFoundList || [];
+      if(!list.length){
+        rdmBox.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#8e8e93"><span>RDM Discovery: ожидание ответа от Art-Net / RDM ноды...</span><button class="b" id="btnCloseRdmBox" style="padding:2px 6px;font-size:10px">✕</button></div>';
+        document.getElementById('btnCloseRdmBox').onclick = () => { rdmBox.style.display = 'none'; };
+        return;
+      }
+      rdmBox.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:800;color:#34c759"><span>НАЙДЕНО RDM ПРИБОРОВ: ' + list.length + '</span><button class="b" id="btnCloseRdmBox" style="padding:1px 6px;font-size:10px">✕</button></div>';
+      document.getElementById('btnCloseRdmBox').onclick = () => { rdmBox.style.display = 'none'; };
+
+      list.forEach(dev => {
+        const uidFmt = dev.uid.match(/.{1,4}/g).join(':');
+        const row = document.createElement('div');
+        row.style.cssText = 'display:grid;grid-template-columns:115px 1fr 110px 60px 80px;gap:5px;align-items:center;background:#181c22;padding:4px 6px;border-radius:6px;font-size:11px';
+
+        const uSpan = document.createElement('span');
+        uSpan.style.cssText = 'font-family:monospace;font-size:10px;color:#5ac8fa';
+        uSpan.textContent = uidFmt;
+
+        const lSpan = document.createElement('span');
+        lSpan.style.cssText = 'font-weight:700;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+        lSpan.textContent = dev.label + (dev.ch ? ' (' + dev.ch + 'ch)' : '');
+
+        const aWrap = document.createElement('div');
+        aWrap.style.cssText = 'display:flex;gap:3px;align-items:center';
+        const aInp = document.createElement('input');
+        aInp.type = 'number'; aInp.min = '1'; aInp.max = '512'; aInp.value = dev.addr;
+        aInp.style.cssText = 'width:46px;background:#0b0b0e;color:#34c759;border:1px solid #32323a;border-radius:4px;padding:2px;font-size:11px;font-weight:800;text-align:center';
+        const setBtn = document.createElement('button');
+        setBtn.className = 'b'; setBtn.textContent = 'Set';
+        setBtn.style.cssText = 'padding:2px 6px;font-size:10px;font-weight:800';
+        setBtn.onclick = () => {
+          if(ws && ws.readyState === 1){
+            ws.send(JSON.stringify({ type: 'RDM_SET_ADDR', uid: dev.uid, addr: +aInp.value || 1, univ: dev.univ }));
+          }
+        };
+        aWrap.append(aInp, setBtn);
+
+        const idBtn = document.createElement('button');
+        idBtn.className = 'b' + (dev.idOn ? ' act' : '');
+        idBtn.textContent = '💡 ID';
+        idBtn.style.cssText = 'padding:2px 5px;font-size:10px;text-align:center';
+        idBtn.onclick = () => {
+          if(ws && ws.readyState === 1){
+            ws.send(JSON.stringify({ type: 'RDM_IDENTIFY', uid: dev.uid, univ: dev.univ }));
+          }
+        };
+
+        const addBtn = document.createElement('button');
+        addBtn.className = 'b';
+        addBtn.textContent = '+ В Патч';
+        addBtn.style.cssText = 'padding:2px 6px;font-size:10px;font-weight:800;color:#ff9500;text-align:center';
+        addBtn.onclick = () => {
+          const allP = typeof LIB !== 'undefined' ? Object.values(LIB).flat() : [];
+          const match = allP.find(p => p.ch === dev.ch) || allP[0] || { id: 'arri_1' };
+          fx.push({ id: Date.now(), n: dev.label, a: dev.addr, p: match.id, mode: 'cct', d: 0, cd: 0, c: 5600, t: 0, h: 0, sat: 100, e: 'none', s: 1, lx: 40, ly: 40 });
+          save(); ui(); rnd(); rndLayout();
+          if(window.renderSidusPatch) window.renderSidusPatch();
+        };
+
+        row.append(uSpan, lSpan, aWrap, idBtn, addBtn);
+        rdmBox.appendChild(row);
+      });
+    };
+
+    scanBtn.onclick = () => {
+      rdmBox.style.display = 'flex';
+      window.rdmFoundList = [];
+      window.renderRdmBox();
+      if(ws && ws.readyState === 1){
+        ws.send(JSON.stringify({ type: 'RDM_SCAN', univ: window.netCfg ? window.netCfg.univ : 0 }));
+      }
+    };
+
+    // Слушаем входящие сообщения RDM_LIST от WebSocket
+    const hookWs = setInterval(() => {
+      if(typeof ws === 'undefined' || !ws || ws._rdmHooked) return;
+      ws._rdmHooked = true;
+      ws.addEventListener('message', ev => {
+        try {
+          const d = JSON.parse(ev.data);
+          if(d.type === 'RDM_LIST'){
+            window.rdmFoundList = d.devices || [];
+            rdmBox.style.display = 'flex';
+            window.renderRdmBox();
+          }
+        } catch(e){}
+      });
+    }, 300);
+  }, 450);
+})();
