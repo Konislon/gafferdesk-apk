@@ -26,14 +26,86 @@ jobs:
           cat << 'EOF' > android/app/src/main/java/ru/gafferdesk/pro/MainActivity.java
           package ru.gafferdesk.pro;
 
+          import android.content.Context;
+          import android.net.wifi.WifiManager;
           import android.os.Bundle;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
           import com.getcapacitor.BridgeActivity;
+          import java.net.DatagramPacket;
+          import java.net.DatagramSocket;
+          import java.net.InetAddress;
+          import java.net.InterfaceAddress;
+          import java.net.NetworkInterface;
+          import java.util.Collections;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
 
           public class MainActivity extends BridgeActivity {
+              private WifiManager.MulticastLock multicastLock;
+
               @Override
               public void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
                   registerPlugin(DmxUdpPlugin.class);
+                  super.onCreate(savedInstanceState);
+
+                  try {
+                      WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                      if (wifi != null) {
+                          multicastLock = wifi.createMulticastLock("GafferDeskUdpLock");
+                          multicastLock.setReferenceCounted(true);
+                          multicastLock.acquire();
+                      }
+                  } catch (Exception ignored) {}
+
+                  if (this.bridge != null && this.bridge.getWebView() != null) {
+                      this.bridge.getWebView().addJavascriptInterface(new NativeUdpBridge(), "AndroidNativeUdp");
+                  }
+              }
+
+              @Override
+              public void onDestroy() {
+                  if (multicastLock != null && multicastLock.isHeld()) {
+                      try { multicastLock.release(); } catch (Exception ignored) {}
+                  }
+                  super.onDestroy();
+              }
+
+              public static class NativeUdpBridge {
+                  private final ExecutorService executor = Executors.newSingleThreadExecutor();
+                  private DatagramSocket socket;
+
+                  private synchronized DatagramSocket getSocket() throws Exception {
+                      if (socket == null || socket.isClosed()) {
+                          socket = new DatagramSocket();
+                          socket.setBroadcast(true);
+                      }
+                      return socket;
+                  }
+
+                  @JavascriptInterface
+                  public void sendPacket(String ip, int port, String base64Data, boolean bcastAll) {
+                      executor.execute(() -> {
+                          try {
+                              byte[] data = Base64.decode(base64Data, Base64.DEFAULT);
+                              DatagramSocket s = getSocket();
+                              if (bcastAll) {
+                                  s.send(new DatagramPacket(data, data.length, InetAddress.getByName("255.255.255.255"), port));
+                                  for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                                      if (!ni.isUp() || ni.isLoopback()) continue;
+                                      for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                                          InetAddress bcast = ia.getBroadcast();
+                                          if (bcast != null) {
+                                              s.send(new DatagramPacket(data, data.length, bcast, port));
+                                          }
+                                      }
+                                  }
+                              } else {
+                                  s.send(new DatagramPacket(data, data.length, InetAddress.getByName(ip), port));
+                              }
+                          } catch (Exception ignored) {}
+                      });
+                  }
               }
           }
           EOF
