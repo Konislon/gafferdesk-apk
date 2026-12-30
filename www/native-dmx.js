@@ -133,3 +133,54 @@
   NativeBridgeWS.OPEN = 1;
   window.WebSocket = NativeBridgeWS;
 })();
+(function(){
+  function exportJsonToAndroid(fname, blobUrl){
+    fetch(blobUrl).then(r => r.text()).then(txt => {
+      if(window.AndroidNativeUdp && typeof window.AndroidNativeUdp.saveFile === 'function'){
+        window.AndroidNativeUdp.saveFile(fname, txt);
+      }
+    }).catch(()=>{});
+  }
+
+  const origClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function(){
+    if(this.hasAttribute('download') && this.href && this.href.startsWith('blob:') && window.AndroidNativeUdp && window.AndroidNativeUdp.saveFile){
+      exportJsonToAndroid(this.getAttribute('download') || ('GafferDesk_Show_' + Date.now() + '.json'), this.href);
+      return;
+    }
+    return origClick.apply(this, arguments);
+  };
+
+  setInterval(() => {
+    const inp = document.getElementById('inpImportFile');
+    if(inp){
+      inp.setAttribute('accept', '*/*');
+      if(inp.style.display === 'none'){
+        inp.style.display = 'block';
+        inp.style.position = 'fixed';
+        inp.style.left = '-9999px';
+        inp.style.opacity = '0';
+      }
+    }
+    const expBtn = document.getElementById('btnExportShow');
+    if(expBtn && !document.getElementById('btnAndroidSaveQuick')){
+      const setupTitle = [...document.querySelectorAll('*')].find(el => el.children.length === 0 && el.textContent.trim() === 'СЕТАП');
+      if(setupTitle && setupTitle.parentElement){
+        const bar = document.createElement('div');
+        bar.style.cssText = 'display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle';
+        bar.innerHTML = '<button class="b" id="btnAndroidSaveQuick" style="padding:2px 7px;font-size:10px;font-weight:800;border-color:#ff9500;color:#ff9500">💾 Сохр.</button><button class="b" id="btnAndroidLoadQuick" style="padding:2px 7px;font-size:10px;font-weight:800;border-color:#5ac8fa;color:#5ac8fa">📂 Загр.</button>';
+        setupTitle.parentElement.insertBefore(bar, setupTitle.nextSibling);
+        document.getElementById('btnAndroidSaveQuick').onclick = () => {
+          const dropSave = document.getElementById('dropSaveFull');
+          if(dropSave) dropSave.click();
+          else expBtn.click();
+        };
+        document.getElementById('btnAndroidLoadQuick').onclick = () => {
+          const impBtn = document.getElementById('btnImportShow');
+          if(impBtn) impBtn.click();
+          else if(inp) inp.click();
+        };
+      }
+    }
+  }, 800);
+})();
