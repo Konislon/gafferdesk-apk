@@ -15,16 +15,16 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Generate Android Platform & Preserve Custom Native Code
+      - name: Generate Android Platform & Inject Custom Code
         run: |
           mkdir -p _custom_backup/java
-          cp android/app/src/main/AndroidManifest.xml _custom_backup/
           cp -r android/app/src/main/java/* _custom_backup/java/
           rm -rf android
           npm install
           npx cap add android
-          cp _custom_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp -r _custom_backup/java/* android/app/src/main/java/
+          sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />|' android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<application android:usesCleartextTraffic="true"|' android/app/src/main/AndroidManifest.xml
           npx cap sync android
 
       - name: Build Debug APK
