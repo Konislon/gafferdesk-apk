@@ -1,4 +1,4 @@
-package ru.gafferdesk.pro;
+﻿package ru.gafferdesk.pro;
 
 import android.content.Context;
 import android.net.ConnectivityManager;
