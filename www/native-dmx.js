@@ -35,14 +35,28 @@
     listeners.forEach(fn => { try { fn({ data: raw }); } catch(e){} });
   }
 
+  let cachedUdpPlugin = null;
   function getUdp(){
-    return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DmxUdp;
+    if(cachedUdpPlugin) return cachedUdpPlugin;
+    const cap = window.Capacitor;
+    if(!cap) return null;
+    if(cap.Plugins && cap.Plugins.DmxUdp){
+      cachedUdpPlugin = cap.Plugins.DmxUdp;
+      return cachedUdpPlugin;
+    }
+    if(typeof cap.registerPlugin === 'function'){
+      try {
+        cachedUdpPlugin = cap.registerPlugin('DmxUdp');
+        return cachedUdpPlugin;
+      } catch(e){}
+    }
+    return null;
   }
 
   function sendNativeDMX(univ, chMap){
     const udp = getUdp();
     if(!udp){
-      window.udpDiagStatus = 'ОШИБКА: Плагин DmxUdp не найден!';
+      window.udpDiagStatus = 'ОШИБКА: DmxUdp не найден. Плагины: ' + Object.keys(window.Capacitor?.Plugins || {}).join(',');
       return;
     }
     const cfg = getActualNetCfg();
@@ -176,4 +190,5 @@
   NativeBridgeWS.OPEN = 1;
   window.WebSocket = NativeBridgeWS;
 })();
+
 
