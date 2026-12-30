@@ -5,16 +5,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
-
       - name: Generate Android Platform & Inject Custom Code
         run: |
           mkdir -p _custom_backup/java
@@ -23,103 +20,15 @@ jobs:
           npm install
           npx cap add android
           cp -r _custom_backup/java/* android/app/src/main/java/
-          cat << 'EOF' > android/app/src/main/java/ru/gafferdesk/pro/MainActivity.java
-          package ru.gafferdesk.pro;
-
-          import android.content.Context;
-          import android.net.wifi.WifiManager;
-          import android.os.Bundle;
-          import android.util.Base64;
-          import android.webkit.JavascriptInterface;
-          import com.getcapacitor.BridgeActivity;
-          import java.net.DatagramPacket;
-          import java.net.DatagramSocket;
-          import java.net.InetAddress;
-          import java.net.InterfaceAddress;
-          import java.net.NetworkInterface;
-          import java.util.Collections;
-          import java.util.concurrent.ExecutorService;
-          import java.util.concurrent.Executors;
-
-          public class MainActivity extends BridgeActivity {
-              private WifiManager.MulticastLock multicastLock;
-
-              @Override
-              public void onCreate(Bundle savedInstanceState) {
-                  registerPlugin(DmxUdpPlugin.class);
-                  super.onCreate(savedInstanceState);
-
-                  try {
-                      WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                      if (wifi != null) {
-                          multicastLock = wifi.createMulticastLock("GafferDeskUdpLock");
-                          multicastLock.setReferenceCounted(true);
-                          multicastLock.acquire();
-                      }
-                  } catch (Exception ignored) {}
-
-                  if (this.bridge != null && this.bridge.getWebView() != null) {
-                      this.bridge.getWebView().addJavascriptInterface(new NativeUdpBridge(), "AndroidNativeUdp");
-                  }
-              }
-
-              @Override
-              public void onDestroy() {
-                  if (multicastLock != null && multicastLock.isHeld()) {
-                      try { multicastLock.release(); } catch (Exception ignored) {}
-                  }
-                  super.onDestroy();
-              }
-
-              public static class NativeUdpBridge {
-                  private final ExecutorService executor = Executors.newSingleThreadExecutor();
-                  private DatagramSocket socket;
-
-                  private synchronized DatagramSocket getSocket() throws Exception {
-                      if (socket == null || socket.isClosed()) {
-                          socket = new DatagramSocket();
-                          socket.setBroadcast(true);
-                      }
-                      return socket;
-                  }
-
-                  @JavascriptInterface
-                  public void sendPacket(String ip, int port, String base64Data, boolean bcastAll) {
-                      executor.execute(() -> {
-                          try {
-                              byte[] data = Base64.decode(base64Data, Base64.DEFAULT);
-                              DatagramSocket s = getSocket();
-                              if (bcastAll) {
-                                  s.send(new DatagramPacket(data, data.length, InetAddress.getByName("255.255.255.255"), port));
-                                  for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                                      if (!ni.isUp() || ni.isLoopback()) continue;
-                                      for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
-                                          InetAddress bcast = ia.getBroadcast();
-                                          if (bcast != null) {
-                                              s.send(new DatagramPacket(data, data.length, bcast, port));
-                                          }
-                                      }
-                                  }
-                              } else {
-                                  s.send(new DatagramPacket(data, data.length, InetAddress.getByName(ip), port));
-                              }
-                          } catch (Exception ignored) {}
-                      });
-                  }
-              }
-          }
-          EOF
+          echo "cGFja2FnZSBydS5nYWZmZXJkZXNrLnBybzsKCmltcG9ydCBhbmRyb2lkLmNvbnRlbnQuQ29udGV4dDsKaW1wb3J0IGFuZHJvaWQubmV0LkNvbm5lY3Rpdml0eU1hbmFnZXI7CmltcG9ydCBhbmRyb2lkLm5ldC5OZXR3b3JrOwppbXBvcnQgYW5kcm9pZC5uZXQuTmV0d29ya0NhcGFiaWxpdGllczsKaW1wb3J0IGFuZHJvaWQubmV0LndpZmkuV2lmaU1hbmFnZXI7CmltcG9ydCBhbmRyb2lkLm9zLkJ1bmRsZTsKaW1wb3J0IGFuZHJvaWQudXRpbC5CYXNlNjQ7CmltcG9ydCBhbmRyb2lkLndlYmtpdC5KYXZhc2NyaXB0SW50ZXJmYWNlOwppbXBvcnQgYW5kcm9pZC53ZWJraXQuV2ViVmlldzsKaW1wb3J0IGNvbS5nZXRjYXBhY2l0b3IuQnJpZGdlQWN0aXZpdHk7CmltcG9ydCBqYXZhLm5ldC5EYXRhZ3JhbVBhY2tldDsKaW1wb3J0IGphdmEubmV0LkRhdGFncmFtU29ja2V0OwppbXBvcnQgamF2YS5uZXQuSW5ldDRBZGRyZXNzOwppbXBvcnQgamF2YS5uZXQuSW5ldEFkZHJlc3M7CmltcG9ydCBqYXZhLm5ldC5JbmV0U29ja2V0QWRkcmVzczsKaW1wb3J0IGphdmEubmV0LkludGVyZmFjZUFkZHJlc3M7CmltcG9ydCBqYXZhLm5ldC5OZXR3b3JrSW50ZXJmYWNlOwppbXBvcnQgamF2YS51dGlsLkNvbGxlY3Rpb25zOwppbXBvcnQgamF2YS51dGlsLmNvbmN1cnJlbnQuRXhlY3V0b3JTZXJ2aWNlOwppbXBvcnQgamF2YS51dGlsLmNvbmN1cnJlbnQuRXhlY3V0b3JzOwppbXBvcnQgamF2YS51dGlsLmNvbmN1cnJlbnQuYXRvbWljLkF0b21pY0ludGVnZXI7CgpwdWJsaWMgY2xhc3MgTWFpbkFjdGl2aXR5IGV4dGVuZHMgQnJpZGdlQWN0aXZpdHkgewogICAgcHJpdmF0ZSBXaWZpTWFuYWdlci5NdWx0aWNhc3RMb2NrIG11bHRpY2FzdExvY2s7CiAgICBwcml2YXRlIE5hdGl2ZVVkcEJyaWRnZSB1ZHBCcmlkZ2U7CgogICAgQE92ZXJyaWRlCiAgICBwdWJsaWMgdm9pZCBvbkNyZWF0ZShCdW5kbGUgc2F2ZWRJbnN0YW5jZVN0YXRlKSB7CiAgICAgICAgcmVnaXN0ZXJQbHVnaW4oRG14VWRwUGx1Z2luLmNsYXNzKTsKICAgICAgICBzdXBlci5vbkNyZWF0ZShzYXZlZEluc3RhbmNlU3RhdGUpOwogICAgICAgIHRyeSB7CiAgICAgICAgICAgIFdpZmlNYW5hZ2VyIHdpZmkgPSAoV2lmaU1hbmFnZXIpIGdldEFwcGxpY2F0aW9uQ29udGV4dCgpLmdldFN5c3RlbVNlcnZpY2UoQ29udGV4dC5XSUZJX1NFUlZJQ0UpOwogICAgICAgICAgICBpZiAod2lmaSAhPSBudWxsKSB7CiAgICAgICAgICAgICAgICBtdWx0aWNhc3RMb2NrID0gd2lmaS5jcmVhdGVNdWx0aWNhc3RMb2NrKCJHYWZmZXJEZXNrVWRwTG9jayIpOwogICAgICAgICAgICAgICAgbXVsdGljYXN0TG9jay5zZXRSZWZlcmVuY2VDb3VudGVkKHRydWUpOwogICAgICAgICAgICAgICAgbXVsdGljYXN0TG9jay5hY3F1aXJlKCk7CiAgICAgICAgICAgIH0KICAgICAgICB9IGNhdGNoIChFeGNlcHRpb24gaWdub3JlZCkge30KICAgICAgICBpZiAodGhpcy5icmlkZ2UgIT0gbnVsbCAmJiB0aGlzLmJyaWRnZS5nZXRXZWJWaWV3KCkgIT0gbnVsbCkgewogICAgICAgICAgICB1ZHBCcmlkZ2UgPSBuZXcgTmF0aXZlVWRwQnJpZGdlKHRoaXMsIHRoaXMuYnJpZGdlLmdldFdlYlZpZXcoKSk7CiAgICAgICAgICAgIHRoaXMuYnJpZGdlLmdldFdlYlZpZXcoKS5hZGRKYXZhc2NyaXB0SW50ZXJmYWNlKHVkcEJyaWRnZSwgIkFuZHJvaWROYXRpdmVVZHAiKTsKICAgICAgICAgICAgdWRwQnJpZGdlLnN0YXJ0UmVjZWl2ZXIoKTsKICAgICAgICB9CiAgICB9CgogICAgQE92ZXJyaWRlCiAgICBwdWJsaWMgdm9pZCBvbkRlc3Ryb3koKSB7CiAgICAgICAgaWYgKHVkcEJyaWRnZSAhPSBudWxsKSB1ZHBCcmlkZ2Uuc3RvcCgpOwogICAgICAgIGlmIChtdWx0aWNhc3RMb2NrICE9IG51bGwgJiYgbXVsdGljYXN0TG9jay5pc0hlbGQoKSkgewogICAgICAgICAgICB0cnkgeyBtdWx0aWNhc3RMb2NrLnJlbGVhc2UoKTsgfSBjYXRjaCAoRXhjZXB0aW9uIGlnbm9yZWQpIHt9CiAgICAgICAgfQogICAgICAgIHN1cGVyLm9uRGVzdHJveSgpOwogICAgfQoKICAgIHB1YmxpYyBzdGF0aWMgY2xhc3MgTmF0aXZlVWRwQnJpZGdlIHsKICAgICAgICBwcml2YXRlIGZpbmFsIENvbnRleHQgY3R4OwogICAgICAgIHByaXZhdGUgZmluYWwgV2ViVmlldyB3ZWJWaWV3OwogICAgICAgIHByaXZhdGUgZmluYWwgRXhlY3V0b3JTZXJ2aWNlIGV4ZWN1dG9yID0gRXhlY3V0b3JzLm5ld1NpbmdsZVRocmVhZEV4ZWN1dG9yKCk7CiAgICAgICAgcHJpdmF0ZSBEYXRhZ3JhbVNvY2tldCBzb2NrZXQ7CiAgICAgICAgcHJpdmF0ZSB2b2xhdGlsZSBib29sZWFuIHJ1bm5pbmcgPSBmYWxzZTsKICAgICAgICBwcml2YXRlIGZpbmFsIEF0b21pY0ludGVnZXIgdHhDb3VudCA9IG5ldyBBdG9taWNJbnRlZ2VyKDApOwogICAgICAgIHByaXZhdGUgZmluYWwgQXRvbWljSW50ZWdlciByeENvdW50ID0gbmV3IEF0b21pY0ludGVnZXIoMCk7CiAgICAgICAgcHJpdmF0ZSB2b2xhdGlsZSBTdHJpbmcgbGFzdEVyciA9ICIiOwoKICAgICAgICBwdWJsaWMgTmF0aXZlVWRwQnJpZGdlKENvbnRleHQgY3R4LCBXZWJWaWV3IHdlYlZpZXcpIHsKICAgICAgICAgICAgdGhpcy5jdHggPSBjdHguZ2V0QXBwbGljYXRpb25Db250ZXh0KCk7CiAgICAgICAgICAgIHRoaXMud2ViVmlldyA9IHdlYlZpZXc7CiAgICAgICAgfQoKICAgICAgICBwcml2YXRlIHZvaWQgYmluZFRvV2lmaShEYXRhZ3JhbVNvY2tldCBzKSB7CiAgICAgICAgICAgIHRyeSB7CiAgICAgICAgICAgICAgICBDb25uZWN0aXZpdHlNYW5hZ2VyIGNtID0gKENvbm5lY3Rpdml0eU1hbmFnZXIpIGN0eC5nZXRTeXN0ZW1TZXJ2aWNlKENvbnRleHQuQ09OTkVDVElWSVRZX1NFUlZJQ0UpOwogICAgICAgICAgICAgICAgaWYgKGNtID09IG51bGwpIHJldHVybjsKICAgICAgICAgICAgICAgIGZvciAoTmV0d29yayBuZXQgOiBjbS5nZXRBbGxOZXR3b3JrcygpKSB7CiAgICAgICAgICAgICAgICAgICAgTmV0d29ya0NhcGFiaWxpdGllcyBjYXBzID0gY20uZ2V0TmV0d29ya0NhcGFiaWxpdGllcyhuZXQpOwogICAgICAgICAgICAgICAgICAgIGlmIChjYXBzICE9IG51bGwgJiYgY2Fwcy5oYXNUcmFuc3BvcnQoTmV0d29ya0NhcGFiaWxpdGllcy5UUkFOU1BPUlRfV0lGSSkpIHsKICAgICAgICAgICAgICAgICAgICAgICAgbmV0LmJpbmRTb2NrZXQocyk7CiAgICAgICAgICAgICAgICAgICAgICAgIHJldHVybjsKICAgICAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0gY2F0Y2ggKEV4Y2VwdGlvbiBpZ25vcmVkKSB7fQogICAgICAgIH0KCiAgICAgICAgcHJpdmF0ZSBzeW5jaHJvbml6ZWQgRGF0YWdyYW1Tb2NrZXQgZ2V0U29ja2V0KCkgdGhyb3dzIEV4Y2VwdGlvbiB7CiAgICAgICAgICAgIGlmIChzb2NrZXQgPT0gbnVsbCB8fCBzb2NrZXQuaXNDbG9zZWQoKSkgewogICAgICAgICAgICAgICAgRGF0YWdyYW1Tb2NrZXQgcyA9IG5ldyBEYXRhZ3JhbVNvY2tldChudWxsKTsKICAgICAgICAgICAgICAgIHMuc2V0UmV1c2VBZGRyZXNzKHRydWUpOwogICAgICAgICAgICAgICAgcy5zZXRCcm9hZGNhc3QodHJ1ZSk7CiAgICAgICAgICAgICAgICBzLmJpbmQobmV3IEluZXRTb2NrZXRBZGRyZXNzKDY0NTQpKTsKICAgICAgICAgICAgICAgIGJpbmRUb1dpZmkocyk7CiAgICAgICAgICAgICAgICBzb2NrZXQgPSBzOwogICAgICAgICAgICB9CiAgICAgICAgICAgIHJldHVybiBzb2NrZXQ7CiAgICAgICAgfQoKICAgICAgICBwdWJsaWMgdm9pZCBzdGFydFJlY2VpdmVyKCkgewogICAgICAgICAgICBydW5uaW5nID0gdHJ1ZTsKICAgICAgICAgICAgVGhyZWFkIHQgPSBuZXcgVGhyZWFkKCgpIC0+IHsKICAgICAgICAgICAgICAgIGJ5dGVbXSBidWYgPSBuZXcgYnl0ZVsxMDI0XTsKICAgICAgICAgICAgICAgIHdoaWxlIChydW5uaW5nKSB7CiAgICAgICAgICAgICAgICAgICAgdHJ5IHsKICAgICAgICAgICAgICAgICAgICAgICAgRGF0YWdyYW1Tb2NrZXQgcyA9IGdldFNvY2tldCgpOwogICAgICAgICAgICAgICAgICAgICAgICBEYXRhZ3JhbVBhY2tldCBwa3QgPSBuZXcgRGF0YWdyYW1QYWNrZXQoYnVmLCBidWYubGVuZ3RoKTsKICAgICAgICAgICAgICAgICAgICAgICAgcy5yZWNlaXZlKHBrdCk7CiAgICAgICAgICAgICAgICAgICAgICAgIGludCBsZW4gPSBwa3QuZ2V0TGVuZ3RoKCk7CiAgICAgICAgICAgICAgICAgICAgICAgIGlmIChsZW4gPiAwICYmIHBrdC5nZXRBZGRyZXNzKCkgIT0gbnVsbCkgewogICAgICAgICAgICAgICAgICAgICAgICAgICAgU3RyaW5nIHNyY0lwID0gcGt0LmdldEFkZHJlc3MoKS5nZXRIb3N0QWRkcmVzcygpOwogICAgICAgICAgICAgICAgICAgICAgICAgICAgaWYgKHNyY0lwICE9IG51bGwgJiYgIXNyY0lwLmVxdWFscyhnZXRXaWZpSXAoKSkpIHsKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICByeENvdW50LmluY3JlbWVudEFuZEdldCgpOwogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGJ5dGVbXSBjb3B5ID0gbmV3IGJ5dGVbbGVuXTsKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBTeXN0ZW0uYXJyYXljb3B5KGJ1ZiwgMCwgY29weSwgMCwgbGVuKTsKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBTdHJpbmcgYjY0ID0gQmFzZTY0LmVuY29kZVRvU3RyaW5nKGNvcHksIEJhc2U2NC5OT19XUkFQKTsKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBmaW5hbCBTdHJpbmcganMgPSAiaWYod2luZG93Lm9uQW5kcm9pZFVkcFBhY2tldCl3aW5kb3cub25BbmRyb2lkVWRwUGFja2V0KCciICsgc3JjSXAgKyAiJywnIiArIGI2NCArICInKTsiOwogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHdlYlZpZXcucG9zdCgoKSAtPiB3ZWJWaWV3LmV2YWx1YXRlSmF2YXNjcmlwdChqcywgbnVsbCkpOwogICAgICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICAgICAgfSBjYXRjaCAoRXhjZXB0aW9uIGUpIHsKICAgICAgICAgICAgICAgICAgICAgICAgdHJ5IHsgVGhyZWFkLnNsZWVwKDMwMCk7IH0gY2F0Y2ggKEludGVycnVwdGVkRXhjZXB0aW9uIGlnbm9yZWQpIHt9CiAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgfQogICAgICAgICAgICB9KTsKICAgICAgICAgICAgdC5zZXREYWVtb24odHJ1ZSk7CiAgICAgICAgICAgIHQuc3RhcnQoKTsKICAgICAgICB9CgogICAgICAgIHB1YmxpYyB2b2lkIHN0b3AoKSB7CiAgICAgICAgICAgIHJ1bm5pbmcgPSBmYWxzZTsKICAgICAgICAgICAgaWYgKHNvY2tldCAhPSBudWxsICYmICFzb2NrZXQuaXNDbG9zZWQoKSkgewogICAgICAgICAgICAgICAgdHJ5IHsgc29ja2V0LmNsb3NlKCk7IH0gY2F0Y2ggKEV4Y2VwdGlvbiBpZ25vcmVkKSB7fQogICAgICAgICAgICB9CiAgICAgICAgfQoKICAgICAgICBwcml2YXRlIFN0cmluZyBnZXRXaWZpSXAoKSB7CiAgICAgICAgICAgIHRyeSB7CiAgICAgICAgICAgICAgICBmb3IgKE5ldHdvcmtJbnRlcmZhY2UgbmkgOiBDb2xsZWN0aW9ucy5saXN0KE5ldHdvcmtJbnRlcmZhY2UuZ2V0TmV0d29ya0ludGVyZmFjZXMoKSkpIHsKICAgICAgICAgICAgICAgICAgICBpZiAoIW5pLmlzVXAoKSB8fCBuaS5pc0xvb3BiYWNrKCkpIGNvbnRpbnVlOwogICAgICAgICAgICAgICAgICAgIFN0cmluZyBuYW1lID0gbmkuZ2V0TmFtZSgpLnRvTG93ZXJDYXNlKCk7CiAgICAgICAgICAgICAgICAgICAgaWYgKCFuYW1lLmNvbnRhaW5zKCJ3bGFuIikgJiYgIW5hbWUuY29udGFpbnMoIndpZmkiKSAmJiAhbmFtZS5jb250YWlucygiYXAiKSkgY29udGludWU7CiAgICAgICAgICAgICAgICAgICAgZm9yIChJbmV0QWRkcmVzcyBhZGRyIDogQ29sbGVjdGlvbnMubGlzdChuaS5nZXRJbmV0QWRkcmVzc2VzKCkpKSB7CiAgICAgICAgICAgICAgICAgICAgICAgIGlmICghYWRkci5pc0xvb3BiYWNrQWRkcmVzcygpICYmIGFkZHIgaW5zdGFuY2VvZiBJbmV0NEFkZHJlc3MpIHsKICAgICAgICAgICAgICAgICAgICAgICAgICAgIHJldHVybiBhZGRyLmdldEhvc3RBZGRyZXNzKCk7CiAgICAgICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0gY2F0Y2ggKEV4Y2VwdGlvbiBpZ25vcmVkKSB7fQogICAgICAgICAgICByZXR1cm4gIm5vLXdpZmkiOwogICAgICAgIH0KCiAgICAgICAgQEphdmFzY3JpcHRJbnRlcmZhY2UKICAgICAgICBwdWJsaWMgU3RyaW5nIGdldFN0YXRzKCkgewogICAgICAgICAgICBTdHJpbmcgYmFzZSA9ICJJUDogIiArIGdldFdpZmlJcCgpICsgIiB8IFRYOiAiICsgdHhDb3VudC5nZXQoKSArICIgfCBSWDogIiArIHJ4Q291bnQuZ2V0KCk7CiAgICAgICAgICAgIHJldHVybiBsYXN0RXJyLmlzRW1wdHkoKSA/IGJhc2UgOiBiYXNlICsgIiAoIiArIGxhc3RFcnIgKyAiKSI7CiAgICAgICAgfQoKICAgICAgICBASmF2YXNjcmlwdEludGVyZmFjZQogICAgICAgIHB1YmxpYyB2b2lkIHNlbmRQYWNrZXQoU3RyaW5nIGlwLCBpbnQgcG9ydCwgU3RyaW5nIGJhc2U2NERhdGEsIGJvb2xlYW4gYmNhc3RBbGwpIHsKICAgICAgICAgICAgZXhlY3V0b3IuZXhlY3V0ZSgoKSAtPiB7CiAgICAgICAgICAgICAgICB0cnkgewogICAgICAgICAgICAgICAgICAgIGJ5dGVbXSBkYXRhID0gQmFzZTY0LmRlY29kZShiYXNlNjREYXRhLCBCYXNlNjQuREVGQVVMVCk7CiAgICAgICAgICAgICAgICAgICAgRGF0YWdyYW1Tb2NrZXQgcyA9IGdldFNvY2tldCgpOwogICAgICAgICAgICAgICAgICAgIGJpbmRUb1dpZmkocyk7CiAgICAgICAgICAgICAgICAgICAgaWYgKGJjYXN0QWxsKSB7CiAgICAgICAgICAgICAgICAgICAgICAgIHMuc2VuZChuZXcgRGF0YWdyYW1QYWNrZXQoZGF0YSwgZGF0YS5sZW5ndGgsIEluZXRBZGRyZXNzLmdldEJ5TmFtZSgiMjU1LjI1NS4yNTUuMjU1IiksIHBvcnQpKTsKICAgICAgICAgICAgICAgICAgICAgICAgZm9yIChOZXR3b3JrSW50ZXJmYWNlIG5pIDogQ29sbGVjdGlvbnMubGlzdChOZXR3b3JrSW50ZXJmYWNlLmdldE5ldHdvcmtJbnRlcmZhY2VzKCkpKSB7CiAgICAgICAgICAgICAgICAgICAgICAgICAgICBpZiAoIW5pLmlzVXAoKSB8fCBuaS5pc0xvb3BiYWNrKCkpIGNvbnRpbnVlOwogICAgICAgICAgICAgICAgICAgICAgICAgICAgZm9yIChJbnRlcmZhY2VBZGRyZXNzIGlhIDogbmkuZ2V0SW50ZXJmYWNlQWRkcmVzc2VzKCkpIHsKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBJbmV0QWRkcmVzcyBiY2FzdCA9IGlhLmdldEJyb2FkY2FzdCgpOwogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGlmIChiY2FzdCAhPSBudWxsKSB7CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHMuc2VuZChuZXcgRGF0YWdyYW1QYWNrZXQoZGF0YSwgZGF0YS5sZW5ndGgsIGJjYXN0LCBwb3J0KSk7CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICAgICAgfSBlbHNlIHsKICAgICAgICAgICAgICAgICAgICAgICAgcy5zZW5kKG5ldyBEYXRhZ3JhbVBhY2tldChkYXRhLCBkYXRhLmxlbmd0aCwgSW5ldEFkZHJlc3MuZ2V0QnlOYW1lKGlwKSwgcG9ydCkpOwogICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICB0eENvdW50LmluY3JlbWVudEFuZEdldCgpOwogICAgICAgICAgICAgICAgICAgIGxhc3RFcnIgPSAiIjsKICAgICAgICAgICAgICAgIH0gY2F0Y2ggKEV4Y2VwdGlvbiBlKSB7CiAgICAgICAgICAgICAgICAgICAgbGFzdEVyciA9IGUuZ2V0TWVzc2FnZSgpICE9IG51bGwgPyBlLmdldE1lc3NhZ2UoKSA6ICJlcnIiOwogICAgICAgICAgICAgICAgfQogICAgICAgICAgICB9KTsKICAgICAgICB9CiAgICB9Cn0=" | base64 -d > android/app/src/main/java/ru/gafferdesk/pro/MainActivity.java
           find android/app/src/main/java -name "*.java" -exec sed -i '1s/^\xEF\xBB\xBF//' {} +
-          sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />|' android/app/src/main/AndroidManifest.xml
-          sed -i 's|<application|<application android:usesCleartextTraffic="true"|' android/app/src/main/AndroidManifest.xml
+          python3 -c 'p="android/app/src/main/AndroidManifest.xml"; s=open(p).read(); perms=["ACCESS_NETWORK_STATE","ACCESS_WIFI_STATE","CHANGE_WIFI_MULTICAST_STATE","WAKE_LOCK"]; ins="\n".join([f"    <uses-permission android:name=\"android.permission.{x}\" />" for x in perms]); s=s.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n"+ins).replace("<application", "<application android:usesCleartextTraffic=\"true\""); open(p,"w").write(s)'
           npx cap sync android
-
       - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
-
       - uses: actions/upload-artifact@v4
         with:
           name: GafferDeskPro-APK
