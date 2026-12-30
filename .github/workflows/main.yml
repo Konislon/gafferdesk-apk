@@ -12,14 +12,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Sync www into Android assets
+      - name: Restore Gradle project & sync www
         run: |
+          if [ -d "gaffer-desk-apk/android" ]; then
+            cp -rn gaffer-desk-apk/android/* android/ || true
+          fi
           mkdir -p android/app/src/main/assets/public
           cp -r www/* android/app/src/main/assets/public/
       - name: Build Debug APK
         run: |
           cd android
-          gradle assembleDebug
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug
+          else
+            gradle assembleDebug
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: GafferDeskPro-APK
