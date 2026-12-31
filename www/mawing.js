@@ -1,4 +1,4 @@
-﻿(function(){
+(function(){
   const tmr = setInterval(() => {
     const autoBtn = document.getElementById('btnAutoCue');
     if(!autoBtn) return;
@@ -5400,7 +5400,6 @@
   }, 600);
 })();
 
-
 // === ФИНАЛЬНАЯ ПОЛИРОВКА: УБИРАЕМ LIVE/AKAI + ЧИСТЫЙ РЯД НАД КЛАВИАТУРОЙ MA2 ===
 (function(){
   const t = setInterval(() => {
@@ -5476,4 +5475,991 @@
       });
     }
   }, 650);
+})();
+
+// === УНИВЕРСАЛЬНЫЙ РЕЖИМ DELETE (CTRL+D) В СТИЛЕ GRANDMA2 (ВКЛЮЧАЯ ОКНО AKAI И CUES) ===
+(function(){
+  const t = setInterval(() => {
+    const delBtn = document.getElementById('maDelBtn');
+    if(!delBtn || delBtn._ma2UniversalDel) return;
+    clearInterval(t);
+    delBtn._ma2UniversalDel = true;
+
+    const st = document.createElement('style');
+    st.textContent = `
+      body.ma-del-active #sidus2NumPads button[id^="s2Pad_"],
+      body.ma-del-active div[id^="s2CueCol_"],
+      body.ma-del-active button[id^="akM64_"],
+      body.ma-del-active #apcGrid button,
+      body.ma-del-active #apcFaders button,
+      body.ma-del-active #grpList .b,
+      body.ma-del-active #fl .b {
+        outline: 1.5px dashed #ff3b30 !important;
+        cursor: crosshair !important;
+      }
+      body.ma-del-active:not(.sidus-live-mode) #layoutCanvas > div:not(#marqueeBox) {
+        outline: 1.5px dashed #ff3b30 !important;
+        cursor: crosshair !important;
+      }
+    `;
+    document.head.appendChild(st);
+
+    window.addEventListener('keydown', e => {
+      if((e.ctrlKey || e.metaKey) && (e.code === 'KeyD' || (e.key && ['d','D','в','В'].includes(e.key)))){
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if(window.setDeleteMode) window.setDeleteMode(!window.maDeleteMode);
+      } else if(e.key === 'Escape' && window.maDeleteMode){
+        if(window.setDeleteMode) window.setDeleteMode(false);
+      }
+    }, true);
+
+    document.addEventListener('click', e => {
+      if(!window.maDeleteMode) return;
+      if(e.target === delBtn || delBtn.contains(e.target)) return;
+
+      // 1. Окно маппинга AKAI APC MINI MK2 (#apcGrid и #apcFaders)
+      const apcGrid = document.getElementById('apcGrid');
+      if(apcGrid && apcGrid.contains(e.target)){
+        const btn = e.target.closest('button');
+        if(btn){
+          e.stopImmediatePropagation(); e.preventDefault();
+          const m = btn.textContent.match(/P(\d+)/i);
+          const note = m ? +m[1] : (btn.dataset.note !== undefined ? +btn.dataset.note : -1);
+          if(note >= 0 && window.apcMap && window.apcMap.notes && window.apcMap.notes[note]){
+            delete window.apcMap.notes[note];
+            if(window.saveApcMap) window.saveApcMap();
+            if(window.renderApcGrid) window.renderApcGrid();
+            if(window.syncApcClean) window.syncApcClean(true);
+            const bar = document.getElementById('apcAssignBar');
+            if(bar) bar.style.display = 'none';
+          }
+          window.setDeleteMode(false);
+          return;
+        }
+      }
+
+      const apcFaders = document.getElementById('apcFaders');
+      if(apcFaders && apcFaders.contains(e.target)){
+        const btn = e.target.closest('button');
+        if(btn){
+          e.stopImmediatePropagation(); e.preventDefault();
+          const fIdx = [...apcFaders.children].indexOf(btn);
+          const cc = fIdx >= 0 ? (48 + fIdx) : -1;
+          if(cc >= 0 && window.apcMap && window.apcMap.cc && window.apcMap.cc[cc]){
+            delete window.apcMap.cc[cc];
+            if(window.saveApcMap) window.saveApcMap();
+            if(window.renderApcGrid) window.renderApcGrid();
+          }
+          window.setDeleteMode(false);
+          return;
+        }
+      }
+
+      // 2. Виртуальная матрица Akai APC mini в центре (#akM64_0..63)
+      const akPad = e.target.closest('button[id^="akM64_"]');
+      if(akPad){
+        e.stopImmediatePropagation(); e.preventDefault();
+        const idx = +akPad.id.replace('akM64_', '');
+        if(idx >= 0){
+          if(idx < 12 && window.execSlots && window.execSlots[idx]){
+            window.execSlots[idx] = null;
+            localStorage.setItem('gd_exec_slots', JSON.stringify(window.execSlots));
+            if(window.renderExecBank) window.renderExecBank();
+          }
+          if(window.apcMap && window.apcMap.notes && window.apcMap.notes[idx]){
+            delete window.apcMap.notes[idx];
+            if(window.saveApcMap) window.saveApcMap();
+            if(window.syncApcClean) window.syncApcClean(true);
+          }
+        }
+        window.setDeleteMode(false);
+        return;
+      }
+
+      // 3. Нижние цветные пады 1..12 (#s2Pad_0..11)
+      const padBtn = e.target.closest('button[id^="s2Pad_"]');
+      if(padBtn){
+        e.stopImmediatePropagation(); e.preventDefault();
+        const idx = +padBtn.id.replace('s2Pad_', '');
+        if(idx >= 0 && window.execSlots && window.execSlots[idx]){
+          window.execSlots[idx] = null;
+          localStorage.setItem('gd_exec_slots', JSON.stringify(window.execSlots));
+          if(window.renderExecBank) window.renderExecBank();
+        }
+        window.setDeleteMode(false);
+        return;
+      }
+
+      // 4. Карточки Cue & Timing / Status / Action в нижней матрице (#s2CueCol_0..7)
+      const cueCol = e.target.closest('div[id^="s2CueCol_"]');
+      if(cueCol){
+        e.stopImmediatePropagation(); e.preventDefault();
+        const idx = +cueCol.id.replace('s2CueCol_', '');
+        if(idx >= 0){
+          if(typeof cues !== 'undefined' && Array.isArray(cues) && cues[idx]){
+            cues.splice(idx, 1);
+            if(typeof curCue === 'number' && curCue >= cues.length) curCue = cues.length - 1;
+            localStorage.setItem('gd_v4_cues', JSON.stringify(cues));
+            if(typeof saveCues === 'function') saveCues();
+            if(typeof rndCues === 'function') rndCues();
+            if(typeof pushSync === 'function') pushSync();
+          } else if(window.execSlots && window.execSlots[idx]){
+            window.execSlots[idx] = null;
+            localStorage.setItem('gd_exec_slots', JSON.stringify(window.execSlots));
+            if(window.renderExecBank) window.renderExecBank();
+          }
+        }
+        window.setDeleteMode(false);
+        return;
+      }
+
+      // 5. Приборы на Layout View (только в режиме EDIT, в LIVE защищены)
+      const canvas = document.getElementById('layoutCanvas');
+      if(canvas && canvas.contains(e.target) && window.sidusLockMode !== 'live'){
+        const nodes = [...canvas.children].filter(el => el.id !== 'marqueeBox');
+        const node = nodes.find(n => n === e.target || n.contains(e.target));
+        if(node){
+          e.stopImmediatePropagation(); e.preventDefault();
+          const idx = nodes.indexOf(node);
+          if(idx >= 0 && typeof fx !== 'undefined' && Array.isArray(fx) && fx[idx]){
+            fx.splice(idx, 1);
+            if(typeof save === 'function') save();
+            if(typeof ui === 'function') ui();
+            if(typeof rnd === 'function') rnd();
+            if(typeof rndLayout === 'function') rndLayout();
+            if(window.renderSidusPatch) window.renderSidusPatch();
+          }
+          window.setDeleteMode(false);
+          return;
+        }
+      }
+    }, true);
+  }, 400);
+})();
+
+// === ЭКСПОРТ ШОУ В GRANDMA2 И GRANDMA3 (.MVR + .XML МАКРОСЫ) ===
+(function(){
+  const escXml = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+
+  function dlBlob(name, blob){
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+
+  // Компактный сборщик ZIP (Store) для генерации настоящего .mvr архива без зависимостей
+  function buildMvrZip(xmlText){
+    const enc = new TextEncoder();
+    const fnBytes = enc.encode('GeneralSceneDescription.xml');
+    const data = enc.encode(xmlText);
+    const crcTable = new Uint32Array(256);
+    for(let i = 0; i < 256; i++){
+      let c = i;
+      for(let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[i] = c;
+    }
+    let crc = 0xffffffff;
+    for(let i = 0; i < data.length; i++) crc = crcTable[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+    crc = (crc ^ 0xffffffff) >>> 0;
+
+    const lfh = new Uint8Array(30 + fnBytes.length);
+    const dv1 = new DataView(lfh.buffer);
+    dv1.setUint32(0, 0x04034b50, true); dv1.setUint16(4, 20, true);
+    dv1.setUint32(14, crc, true); dv1.setUint32(18, data.length, true); dv1.setUint32(22, data.length, true);
+    dv1.setUint16(26, fnBytes.length, true);
+    lfh.set(fnBytes, 30);
+
+    const cdh = new Uint8Array(46 + fnBytes.length);
+    const dv2 = new DataView(cdh.buffer);
+    dv2.setUint32(0, 0x02014b50, true); dv2.setUint16(4, 20, true); dv2.setUint16(6, 20, true);
+    dv2.setUint32(16, crc, true); dv2.setUint32(20, data.length, true); dv2.setUint32(24, data.length, true);
+    dv2.setUint16(28, fnBytes.length, true);
+    cdh.set(fnBytes, 46);
+
+    const eocd = new Uint8Array(22);
+    const dv3 = new DataView(eocd.buffer);
+    dv3.setUint32(0, 0x06054b50, true);
+    dv3.setUint16(8, 1, true); dv3.setUint16(10, 1, true);
+    dv3.setUint32(12, cdh.length, true);
+    dv3.setUint32(16, lfh.length + data.length, true);
+
+    return new Blob([lfh, data, cdh, eocd], { type: 'application/octet-stream' });
+  }
+
+  window.exportToMA2 = function(){
+    const list = Array.isArray(fx) ? fx : [];
+    const grps = Array.isArray(groups) ? groups : [];
+    const seq = Array.isArray(cues) ? cues : [];
+    const univ = (window.netCfg && Number(window.netCfg.univ) >= 0) ? (Number(window.netCfg.univ) + 1) : 1;
+
+    // 1. grandMA2 XML Layer Patch
+    let patchXml = '<?xml version="1.0" encoding="utf-8"?>\n<MA xmlns:xsi="http://w3.org" xmlns="http://malighting.de" xsi:schemaLocation="http://malighting.de http://malighting.de" major_vers="3" minor_vers="9" stream_vers="60">\n  <Layer name="GafferDesk_Patch">\n';
+    list.forEach((f, idx) => {
+      const fixId = idx + 1;
+      const x = ((Number(f.lx) || 0) / 50).toFixed(2);
+      const y = (-(Number(f.ly) || 0) / 50).toFixed(2);
+      patchXml += `    <Fixture fix_id="${fixId}" name="${escXml(f.n)}">\n      <SubFixture index="0">\n        <Patch>${univ}.${Number(f.a) || 1}</Patch>\n        <AbsolutePosition x="${x}" y="${y}" z="0.00" />\n      </SubFixture>\n    </Fixture>\n`;
+    });
+    patchXml += '  </Layer>\n</MA>';
+    dlBlob('GafferDesk_MA2_Patch.xml', new Blob([patchXml], { type: 'application/xml' }));
+
+    // 2. grandMA2 Macro для групп и Cues
+    let lines = [];
+    lines.push('ClearAll');
+    grps.forEach((g, gi) => {
+      const ids = (g.ids || []).map(id => list.findIndex(x => x.id === id) + 1).filter(n => n > 0);
+      if(ids.length){
+        lines.push(`Fixture ${ids.join(' + ')}`);
+        lines.push(`Store Group ${gi + 1} "${escXml(g.name)}" /o`);
+        lines.push('ClearAll');
+      }
+    });
+    seq.forEach((c, ci) => {
+      lines.push('ClearAll');
+      (c.st || []).forEach(s => {
+        const fixId = list.findIndex(x => x.id === s.id) + 1;
+        if(fixId > 0 && Number(s.d) > 0){
+          lines.push(`Fixture ${fixId} At ${Math.round(Number(s.d))}`);
+        }
+      });
+      const fade = Number(c.fade ?? 0.3).toFixed(1);
+      lines.push(`Store Cue ${ci + 1} "${escXml(c.name || ('Cue ' + (ci + 1)))}" Fade ${fade} /o`);
+    });
+    lines.push('ClearAll');
+
+    let macroXml = '<?xml version="1.0" encoding="utf-8"?>\n<MA xmlns="http://malighting.de" major_vers="3" minor_vers="9" stream_vers="60">\n  <Macro index="1" name="GafferDesk_BuildShow">\n';
+    lines.forEach((cmd, i) => {
+      macroXml += `    <Macroline index="${i + 1}">\n      <text>${escXml(cmd)}</text>\n    </Macroline>\n`;
+    });
+    macroXml += '  </Macro>\n</MA>';
+    setTimeout(() => dlBlob('GafferDesk_MA2_Macro.xml', new Blob([macroXml], { type: 'application/xml' })), 350);
+  };
+
+  window.exportToMA3 = function(){
+    const list = Array.isArray(fx) ? fx : [];
+    const grps = Array.isArray(groups) ? groups : [];
+    const seq = Array.isArray(cues) ? cues : [];
+    const univ = (window.netCfg && Number(window.netCfg.univ) >= 0) ? (Number(window.netCfg.univ) + 1) : 1;
+
+    // 1. Стандартный MVR (GeneralSceneDescription.xml внутри .mvr)
+    let mvrXml = '<?xml version="1.0" encoding="UTF-8"?>\n<GeneralSceneDescription verMajor="1" verMinor="6" provider="GafferDeskPro" providerVersion="1.0">\n  <Scene>\n    <Layers>\n      <Layer name="GafferDesk_Rig" uuid="11111111-1111-1111-1111-111111111111">\n        <ChildList>\n';
+    list.forEach((f, idx) => {
+      const fixId = idx + 1;
+      const dmxAbs = (univ - 1) * 512 + (Number(f.a) || 1);
+      const xMm = Math.round((Number(f.lx) || 0) * 20);
+      const yMm = Math.round(-(Number(f.ly) || 0) * 20);
+      const uid = '00000000-0000-4000-8000-' + String(fixId).padStart(12, '0');
+      mvrXml += `          <Fixture name="${escXml(f.n)}" uuid="${uid}">\n            <Matrix>{1,0,0}{0,1,0}{0,0,1}{${xMm},${yMm},0}</Matrix>\n            <FixtureID>${fixId}</FixtureID>\n            <Addresses>\n              <Address break="0">${dmxAbs}</Address>\n            </Addresses>\n          </Fixture>\n`;
+    });
+    mvrXml += '        </ChildList>\n      </Layer>\n    </Layers>\n  </Scene>\n</GeneralSceneDescription>';
+    dlBlob('GafferDesk_MA3.mvr', buildMvrZip(mvrXml));
+
+    // 2. grandMA3 Macro XML для групп и Sequence Cues
+    let lines = ['ClearAll'];
+    grps.forEach((g, gi) => {
+      const ids = (g.ids || []).map(id => list.findIndex(x => x.id === id) + 1).filter(n => n > 0);
+      if(ids.length){
+        lines.push(`Fixture ${ids.join(' + ')}`);
+        lines.push(`Store Group ${gi + 1} "${escXml(g.name)}" /Overwrite`);
+        lines.push('ClearAll');
+      }
+    });
+    seq.forEach((c, ci) => {
+      lines.push('ClearAll');
+      (c.st || []).forEach(s => {
+        const fixId = list.findIndex(x => x.id === s.id) + 1;
+        if(fixId > 0 && Number(s.d) > 0){
+          lines.push(`Fixture ${fixId} At ${Math.round(Number(s.d))}`);
+        }
+      });
+      const fade = Number(c.fade ?? 0.3).toFixed(1);
+      lines.push(`Store Sequence 1 Cue ${ci + 1} "${escXml(c.name || ('Cue ' + (ci + 1)))}" CueFade ${fade} /Overwrite`);
+    });
+    lines.push('ClearAll');
+
+    let ma3Xml = '<?xml version="1.0" encoding="UTF-8"?>\n<GMA3 DataVersion="1.9.7.0">\n  <Macro Name="GafferDesk_BuildShow">\n';
+    lines.forEach(cmd => {
+      ma3Xml += `    <MacroLine Command="${escXml(cmd)}" />\n`;
+    });
+    ma3Xml += '  </Macro>\n</GMA3>';
+    setTimeout(() => dlBlob('GafferDesk_MA3_Macro.xml', new Blob([ma3Xml], { type: 'application/xml' })), 350);
+  };
+
+  const t = setInterval(() => {
+    const drop = document.getElementById('maBackupDrop');
+    if(!drop || document.getElementById('dropExportMA2')) return;
+    clearInterval(t);
+
+    const b2 = document.createElement('button');
+    b2.id = 'dropExportMA2'; b2.className = 'b';
+    b2.style.cssText = 'padding:8px 10px;font-size:12px;font-weight:700;color:#ffcc00;border-color:rgba(255,204,0,0.45)';
+    b2.textContent = '📤 Экспорт grandMA2 (.xml)';
+    b2.onclick = () => { drop.style.display = 'none'; window.exportToMA2(); };
+
+    const b3 = document.createElement('button');
+    b3.id = 'dropExportMA3'; b3.className = 'b';
+    b3.style.cssText = 'padding:8px 10px;font-size:12px;font-weight:700;color:#5ac8fa;border-color:rgba(90,200,250,0.45)';
+    b3.textContent = '📤 Экспорт grandMA3 (.mvr/.xml)';
+    b3.onclick = () => { drop.style.display = 'none'; window.exportToMA3(); };
+
+    drop.append(b2, b3);
+  }, 400);
+})();
+
+// === ПЕРЕНОС КНОПКИ СЕТЬ И ПРОЕКТ В ШАПКУ ===
+(function(){
+  const t = setInterval(() => {
+    const bar = document.querySelector('.topbar');
+    const net = document.getElementById('netBadge');
+    const ipInp = document.getElementById('inpNetIp');
+    if(!bar || !net || !ipInp || document.getElementById('gdTopSettingsBtn')) return;
+    clearInterval(t);
+
+    const netModal = ipInp.closest('.modal');
+
+    // Создаём понятную кнопку в верхней шапке сразу после логотипа GAFFERDESK PRO
+    const topBtn = document.createElement('button');
+    topBtn.id = 'gdTopSettingsBtn';
+    topBtn.className = 'b';
+    topBtn.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:6px 12px;font-size:12px;font-weight:800;border:1.5px solid #ff9500;background:#1c1c24;color:#fff;border-radius:8px;margin-left:12px;cursor:pointer;white-space:nowrap';
+    topBtn.innerHTML = '<span>⚙️ Сеть и Проект</span><span id="gdTopNetDot" style="font-size:11px;color:#34c759">●</span>';
+
+    topBtn.onclick = () => {
+      if(netModal) netModal.classList.add('open');
+      else net.click();
+    };
+
+    // Вставляем сразу после логотипа в шапке
+    if(bar.firstElementChild){
+      bar.firstElementChild.insertAdjacentElement('afterend', topBtn);
+    } else {
+      bar.prepend(topBtn);
+    }
+
+    // Прячем старую мелкую плашку снизу, чтобы не дублировалась
+    net.style.display = 'none';
+
+    // Синхронизируем статус IP/Universe прямо на кнопке в шапке
+    setInterval(() => {
+      const dot = document.getElementById('gdTopNetDot');
+      if(!dot) return;
+      const cfg = window.netCfg || {};
+      const u = Number(cfg.univ) || 0;
+      const ip = cfg.ip || '192.168.4.1';
+      dot.textContent = `• U${u} (${ip})`;
+    }, 600);
+  }, 400);
+})();
+
+// === ГАРАНТИРОВАННАЯ ВСТАВКА БЛОКА ПРОЕКТОВ В ОКНО ART-NET (С ПОЛНЫМ НОВЫМ ПРОЕКТОМ) ===
+(function(){
+  setInterval(() => {
+    const scanBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Найти ноды'));
+    if(!scanBtn) return;
+    const mbox = scanBtn.closest('.mbox');
+    if(!mbox || document.getElementById('gdUnifiedProjectBoxV2')) return;
+
+    const oldBox = document.getElementById('gdUnifiedProjectBox');
+    if(oldBox) oldBox.remove();
+
+    mbox.style.maxHeight = '92vh';
+    mbox.style.overflowY = 'auto';
+
+    const sec = document.createElement('div');
+    sec.id = 'gdUnifiedProjectBoxV2';
+    sec.style.cssText = 'display:flex;flex-direction:column;gap:6px;border-top:1px solid rgba(255,255,255,0.16);padding-top:10px;margin-top:4px';
+    sec.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span style="font-size:11px;font-weight:800;color:#ff9500;letter-spacing:0.5px">ПРОЕКТ И ЭКСПОРТ ШОУ</span>
+        <button type="button" class="b" id="uniBtnNewShow2" style="padding:4px 10px;font-size:11px;font-weight:800;background:rgba(255,69,58,0.16)!important;color:#ff453a!important;border-color:rgba(255,69,58,0.55)">Новый проект</button>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="b" id="uniBtnSaveJson2" style="flex:1;padding:7px 8px;font-size:11px;font-weight:800;border-color:#ff9500;color:#ff9500;text-align:center">Сохранить (.json)</button>
+        <button type="button" class="b" id="uniBtnLoadJson2" style="flex:1;padding:7px 8px;font-size:11px;font-weight:800;border-color:#5ac8fa;color:#5ac8fa;text-align:center">Загрузить (.json)</button>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="b" id="uniBtnMa2_2" style="flex:1;padding:6px 8px;font-size:11px;font-weight:700;color:#ffcc00;text-align:center">grandMA2 (.xml)</button>
+        <button type="button" class="b" id="uniBtnMa3_2" style="flex:1;padding:6px 8px;font-size:11px;font-weight:700;color:#34c759;text-align:center">grandMA3 (.mvr)</button>
+      </div>
+    `;
+
+    mbox.insertBefore(sec, mbox.lastElementChild);
+
+    document.getElementById('uniBtnSaveJson2').onclick = () => {
+      const data = {
+        app: 'GafferDeskPro',
+        date: new Date().toISOString(),
+        fx, groups, cues,
+        execSlots: window.execSlots || [],
+        apcMap: window.apcMap || { notes: {}, cc: {} },
+        apcIdleWhite: !!window.apcIdleWhite,
+        netCfg: window.netCfg || {}
+      };
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      a.download = 'GafferDesk_Show_' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    };
+
+    document.getElementById('uniBtnLoadJson2').onclick = () => {
+      const inp = document.getElementById('inpImportFile') || document.createElement('input');
+      inp.type = 'file';
+      inp.accept = '*/*';
+      inp.onchange = ev => {
+        const f = ev.target.files && ev.target.files[0];
+        if(!f) return;
+        const r = new FileReader();
+        r.onload = e => {
+          try {
+            const d = JSON.parse(e.target.result);
+            if(Array.isArray(d.fx)){ fx.length = 0; d.fx.forEach(x => fx.push(x)); save(); }
+            if(Array.isArray(d.groups)){ groups.length = 0; d.groups.forEach(g => groups.push(g)); saveGrp(); }
+            if(Array.isArray(d.cues)){ cues.length = 0; d.cues.forEach(c => cues.push(c)); saveCues(); }
+            if(Array.isArray(d.execSlots)){ window.execSlots = d.execSlots; localStorage.setItem('gd_exec_slots', JSON.stringify(d.execSlots)); if(window.renderExecBank) window.renderExecBank(); }
+            if(d.apcMap){ window.apcMap = d.apcMap; if(window.saveApcMap) window.saveApcMap(); if(window.syncApcClean) window.syncApcClean(true); }
+            ui(); rnd(); rndLayout(); rndCues();
+            if(window.renderSidusPatch) window.renderSidusPatch();
+            alert('Шоу загружено! Приборов: ' + fx.length + ', Cues: ' + cues.length);
+          } catch(err){ alert('Ошибка чтения файла шоу'); }
+          inp.value = '';
+        };
+        r.readAsText(f);
+      };
+      inp.click();
+    };
+
+    document.getElementById('uniBtnMa2_2').onclick = () => { if(window.exportToMA2) window.exportToMA2(); };
+    document.getElementById('uniBtnMa3_2').onclick = () => { if(window.exportToMA3) window.exportToMA3(); };
+
+    // Полная очистка всего проекта (приборы, группы, Cues, Executors, эффект)
+    document.getElementById('uniBtnNewShow2').onclick = () => {
+      if(!confirm('Создать НОВЫЙ ПРОЕКТ?\nВсе приборы, группы, Cues и слоты Executor будут полностью очищены!')) return;
+      if(window.offEverythingMA) window.offEverythingMA();
+      if(Array.isArray(fx)){ fx.length = 0; localStorage.setItem('gd_v4_fx', '[]'); }
+      if(Array.isArray(groups)){ groups.length = 0; if(typeof saveGrp === 'function') saveGrp(); }
+      if(Array.isArray(cues)){ cues.length = 0; if(typeof saveCues === 'function') saveCues(); }
+      window.execSlots = [];
+      localStorage.setItem('gd_exec_slots', '[]');
+      if(typeof curCue !== 'undefined') curCue = -1;
+      if(typeof autoLoop !== 'undefined') autoLoop = false;
+      if(typeof clearTimeout === 'function' && typeof autoTmr !== 'undefined') clearTimeout(autoTmr);
+      if(window.renderExecBank) window.renderExecBank();
+      if(typeof ui === 'function') ui();
+      if(typeof rnd === 'function') rnd();
+      if(typeof rndLayout === 'function') rndLayout();
+      if(typeof rndCues === 'function') rndCues();
+      if(window.renderSidusPatch) window.renderSidusPatch();
+      if(typeof pushSync === 'function') pushSync();
+      const modal = mbox.closest('.modal');
+      if(modal) modal.classList.remove('open');
+    };
+  }, 350);
+})();
+
+// === УМНАЯ АДРЕСАЦИЯ ПО КРУГЛЫМ ДЕСЯТКАМ (10 • 20 • 30) И СКРЫТИЕ ЧЁТ/НЕЧЁТ ===
+(function(){
+  window.nextRoundTenAddr = function(prevStart, prevChannels){
+    const nextFree = prevStart + prevChannels;
+    return Math.ceil(nextFree / 10) * 10;
+  };
+
+  setInterval(() => {
+    document.querySelectorAll('button, label').forEach(el => {
+      if(el.id === 'btnRoundTensPatch' || el.id === 'chkAddRoundTens' || el.contains(document.getElementById('chkAddRoundTens'))) return;
+      const txt = (el.textContent || '').trim();
+      if(/ч[её]т|неч[её]т|через\s*1|even|odd/i.test(txt)){
+        el.style.display = 'none';
+      }
+    });
+  }, 350);
+
+  const t = setInterval(() => {
+    const tools = document.getElementById('centerPatchTools');
+    if(!tools || document.getElementById('btnRoundTensPatch')) return;
+    clearInterval(t);
+
+    const rBtn = document.createElement('button');
+    rBtn.id = 'btnRoundTensPatch';
+    rBtn.className = 'b';
+    rBtn.style.cssText = 'padding:6px 12px;font-size:11px;font-weight:800;color:#34c759;border-color:rgba(52,199,89,0.45)';
+    rBtn.textContent = '🔟 10 • 20 • 30';
+    rBtn.title = 'Выровнять адреса приборов по десяткам (например: 1, 20, 40, 60...)';
+    rBtn.onclick = () => {
+      if(!Array.isArray(fx) || !fx.length) return;
+      let cur = Math.max(1, Number(fx[0].a) || 1);
+      let prevCh = 1;
+      fx.forEach((f, idx) => {
+        const pr = typeof getProf === 'function' ? getProf(f.p) : { ch: 8 };
+        if(idx === 0){
+          f.a = cur;
+        } else {
+          cur = window.nextRoundTenAddr(cur, prevCh);
+          if(cur <= 512) f.a = cur;
+        }
+        prevCh = pr.ch || 1;
+      });
+      if(typeof save === 'function') save();
+      if(typeof ui === 'function') ui();
+      if(typeof rnd === 'function') rnd();
+      if(typeof rndLayout === 'function') rndLayout();
+      if(window.renderSidusPatch) window.renderSidusPatch();
+    };
+    tools.appendChild(rBtn);
+  }, 400);
+
+  const mWait = setInterval(() => {
+    const confirmBtn = document.getElementById('btnConfirmPatch');
+    const qtyInp = document.getElementById('pQty');
+    if(!confirmBtn || !qtyInp || document.getElementById('chkAddRoundTens')) return;
+    clearInterval(mWait);
+
+    const qtyRow = qtyInp.parentElement;
+    const optRow = document.createElement('label');
+    optRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800;color:#34c759;background:#16161c;padding:7px 10px;border-radius:8px;border:1px solid rgba(52,199,89,0.35);cursor:pointer';
+    optRow.innerHTML = '<input type="checkbox" id="chkAddRoundTens" style="width:16px;height:16px;accent-color:#34c759"><span>🔟 10 • 20 • 30 (шаг по десяткам)</span>';
+    qtyRow.parentElement.insertBefore(optRow, qtyRow.nextSibling);
+
+    const btnAdd = document.getElementById('btnAdd');
+    if(btnAdd){
+      btnAdd.addEventListener('click', () => {
+        setTimeout(() => {
+          const chk = document.getElementById('chkAddRoundTens');
+          const pa = document.getElementById('pa');
+          if(chk && chk.checked && pa && Array.isArray(fx) && fx.length){
+            const last = fx[fx.length - 1];
+            const pr = typeof getProf === 'function' ? getProf(last.p) : { ch: 1 };
+            pa.value = Math.min(512, window.nextRoundTenAddr(last.a, pr.ch));
+          }
+        }, 30);
+      });
+    }
+
+    confirmBtn.addEventListener('click', e => {
+      const chk = document.getElementById('chkAddRoundTens');
+      if(!chk || !chk.checked) return;
+      e.stopImmediatePropagation();
+
+      const pModel = document.getElementById('pModel');
+      const pa = document.getElementById('pa');
+      const pn = document.getElementById('pn');
+      const modal = document.getElementById('modal');
+
+      const pr = getProf(pModel.value);
+      let a = Math.max(1, +pa.value || 1);
+      const cnt = Math.min(64, Math.max(1, +qtyInp.value || 1));
+      const base = pn.value.trim() || pr.tag;
+
+      for(let i = 0; i < cnt; i++){
+        if(a > 512) break;
+        const idx = fx.length;
+        fx.push({
+          id: Date.now() + i,
+          n: base + (cnt > 1 ? ' ' + (i + 1) : ''),
+          a: a,
+          p: pr.id,
+          mode: 'cct', d: 0, cd: 0, c: 5600, t: 0, h: 0, sat: 100, e: 'none', s: 1,
+          lx: 24 + (idx % 3) * 135,
+          ly: 20 + Math.floor(idx / 3) * 95
+        });
+        a = window.nextRoundTenAddr(a, pr.ch);
+      }
+      save();
+      if(modal) modal.classList.remove('open');
+      ui(); rnd(); rndLayout();
+      if(window.renderSidusPatch) window.renderSidusPatch();
+    }, true);
+  }, 400);
+})();
+
+// === РАЗДЕЛЬНЫЕ КНОПКИ SOLO, MULTI И ALL ===
+(function(){
+  const t = setInterval(() => {
+    const oldBtn = document.getElementById('selModeBtn');
+    const btnAll = document.getElementById('btnAll');
+    const btnNone = document.getElementById('btnNone');
+    if(!oldBtn || !btnAll || document.getElementById('btnModeSolo')) return;
+    clearInterval(t);
+
+    // Прячем лишнюю кнопку "Solo" и кнопку "Сброс" (#btnNone)
+    [...btnAll.parentElement.querySelectorAll('button')].forEach(b => {
+      if(b.id !== 'btnAll' && b.id !== 'btnAdd' && /^solo$/i.test((b.textContent || '').trim())){
+        b.style.display = 'none';
+      }
+    });
+    if(btnNone) btnNone.style.display = 'none';
+
+    // Делаем ALL крупной и ровной в одном ряду с SOLO и MULTI
+    btnAll.textContent = 'ALL';
+    btnAll.style.flex = '1';
+    btnAll.style.fontWeight = '900';
+    btnAll.style.fontSize = '11px';
+    btnAll.style.padding = '7px 4px';
+
+    const wrap = document.createElement('div');
+    wrap.id = 'soloMultiWrap';
+    wrap.style.cssText = 'display:flex;gap:4px;flex:2';
+    wrap.innerHTML = `
+      <button class="b act" id="btnModeSolo" style="flex:1;text-align:center;padding:7px 4px;font-size:11px;font-weight:900">SOLO</button>
+      <button class="b" id="btnModeMulti" style="flex:1;text-align:center;padding:7px 4px;font-size:11px;font-weight:900">MULTI</button>
+    `;
+
+    oldBtn.parentNode.insertBefore(wrap, oldBtn);
+    oldBtn.style.display = 'none';
+
+    const btnSolo = document.getElementById('btnModeSolo');
+    const btnMulti = document.getElementById('btnModeMulti');
+
+    window.setSelectMode = function(isMulti){
+      window.multiSelectMode = !!isMulti;
+      btnSolo.classList.toggle('act', !window.multiSelectMode);
+      btnMulti.classList.toggle('act', window.multiSelectMode);
+      btnSolo.style.backgroundColor = !window.multiSelectMode ? '#007aff' : '';
+      btnSolo.style.color = !window.multiSelectMode ? '#fff' : '';
+      btnMulti.style.backgroundColor = window.multiSelectMode ? '#ff9500' : '';
+      btnMulti.style.color = window.multiSelectMode ? '#000' : '';
+
+      if(!window.multiSelectMode && Array.isArray(fx)){
+        const firstActive = fx.find(x => x.s);
+        fx.forEach(x => x.s = 0);
+        if(firstActive) firstActive.s = 1;
+        if(typeof ui === 'function') ui();
+        if(typeof rnd === 'function') rnd();
+        if(typeof rndLayout === 'function') rndLayout();
+      }
+    };
+
+    btnSolo.onclick = () => window.setSelectMode(false);
+    btnMulti.onclick = () => window.setSelectMode(true);
+
+    window.setSelectMode(false);
+  }, 300);
+})();
+
+// === ЧИСТЫЙ РЯД КНОПОК SOLO / MULTI / ALL (V2) ===
+(function(){
+  const t = setInterval(() => {
+    const btnAll = document.getElementById('btnAll');
+    if(!btnAll || document.getElementById('btnModeSoloV2')) return;
+    clearInterval(t);
+
+    const row = btnAll.parentElement;
+
+    // Удаляем старые дубликаты SOLO/MULTI и скрываем selModeBtn, лишнюю Solo и Сброс (#btnNone)
+    const oldWrap = document.getElementById('soloMultiWrap');
+    if(oldWrap) oldWrap.remove();
+    const oldSel = document.getElementById('selModeBtn');
+    if(oldSel) oldSel.style.display = 'none';
+    const btnNone = document.getElementById('btnNone');
+    if(btnNone) btnNone.style.display = 'none';
+
+    [...row.querySelectorAll('button')].forEach(b => {
+      if(b.id !== 'btnAll' && b.id !== 'btnAdd'){
+        b.style.display = 'none';
+      }
+    });
+
+    // Настраиваем кнопку ALL
+    btnAll.textContent = 'ALL';
+    btnAll.style.flex = '1';
+    btnAll.style.fontWeight = '900';
+    btnAll.style.fontSize = '11px';
+    btnAll.style.padding = '7px 4px';
+    btnAll.style.textAlign = 'center';
+
+    // Создаём чистые SOLO и MULTI перед ALL
+    const btnSolo = document.createElement('button');
+    btnSolo.id = 'btnModeSoloV2';
+    btnSolo.className = 'b act';
+    btnSolo.textContent = 'SOLO';
+    btnSolo.style.cssText = 'flex:1;text-align:center;padding:7px 4px;font-size:11px;font-weight:900';
+
+    const btnMulti = document.createElement('button');
+    btnMulti.id = 'btnModeMultiV2';
+    btnMulti.className = 'b';
+    btnMulti.textContent = 'MULTI';
+    btnMulti.style.cssText = 'flex:1;text-align:center;padding:7px 4px;font-size:11px;font-weight:900';
+
+    row.insertBefore(btnSolo, btnAll);
+    row.insertBefore(btnMulti, btnAll);
+
+    window.setSelectMode = function(isMulti){
+      window.multiSelectMode = !!isMulti;
+      btnSolo.classList.toggle('act', !window.multiSelectMode);
+      btnMulti.classList.toggle('act', window.multiSelectMode);
+      btnSolo.style.backgroundColor = !window.multiSelectMode ? '#007aff' : '';
+      btnSolo.style.color = !window.multiSelectMode ? '#fff' : '';
+      btnMulti.style.backgroundColor = window.multiSelectMode ? '#ff9500' : '';
+      btnMulti.style.color = window.multiSelectMode ? '#000' : '';
+
+      if(!window.multiSelectMode && Array.isArray(fx)){
+        const firstActive = fx.find(x => x.s);
+        fx.forEach(x => x.s = 0);
+        if(firstActive) firstActive.s = 1;
+        if(typeof ui === 'function') ui();
+        if(typeof rnd === 'function') rnd();
+        if(typeof rndLayout === 'function') rndLayout();
+      }
+    };
+
+    btnSolo.onclick = () => window.setSelectMode(false);
+    btnMulti.onclick = () => window.setSelectMode(true);
+    window.setSelectMode(false);
+  }, 300);
+})();
+// === ПЕРЕНОС УПРАВЛЕНИЯ ART-NET / sACN В ВЕРХНЮЮ ПАНЕЛЬ (.topbar) ===
+(function(){
+  const t = setInterval(() => {
+    const bar = document.querySelector('.topbar');
+    const netBadge = document.getElementById('netBadge');
+    const midiBadge = document.getElementById('midiBadge');
+    const topBtn = document.getElementById('gdTopSettingsBtn');
+    const connRow = document.getElementById('maConnRow');
+    if(!bar || !netBadge) return;
+    clearInterval(t);
+
+    bar.style.cssText = 'display:flex !important;align-items:center;justify-content:space-between;gap:8px;padding:4px 12px;min-height:32px;background:#141418;border-bottom:1px solid #2c2c34;flex-shrink:0';
+
+    if(topBtn) topBtn.remove();
+
+    const artGroup = document.createElement('div');
+    artGroup.id = 'topArtNetBar';
+    artGroup.style.cssText = 'display:flex;align-items:center;gap:6px';
+
+    netBadge.style.cssText = 'display:inline-flex !important;align-items:center;gap:6px;background:#1c1c24;padding:4px 10px;border-radius:8px;border:1.5px solid #007aff;cursor:pointer;font-size:11px;height:24px;box-sizing:border-box';
+
+    const quickPollBtn = document.createElement('button');
+    quickPollBtn.id = 'btnTopArtPoll';
+    quickPollBtn.className = 'b';
+    quickPollBtn.textContent = '🔍 Ноды';
+    quickPollBtn.title = 'Быстрый поиск Art-Net нод в сети';
+    quickPollBtn.style.cssText = 'padding:3px 8px;font-size:10px;font-weight:800;height:24px;min-height:24px;border-radius:7px;color:#5ac8fa;border-color:rgba(90,200,250,0.45)';
+    quickPollBtn.onclick = () => {
+      netBadge.click();
+      setTimeout(() => {
+        const scanB = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Найти ноды'));
+        if(scanB) scanB.click();
+      }, 60);
+    };
+
+    const projBtn = document.createElement('button');
+    projBtn.id = 'btnTopProject';
+    projBtn.className = 'b';
+    projBtn.textContent = '📁 Проект';
+    projBtn.title = 'Сохранить, загрузить или создать новый проект';
+    projBtn.style.cssText = 'padding:3px 9px;font-size:10px;font-weight:800;height:24px;min-height:24px;border-radius:7px;color:#ff9500;border-color:rgba(255,149,0,0.45)';
+    projBtn.onclick = () => netBadge.click();
+
+    artGroup.append(netBadge, quickPollBtn, projBtn);
+
+    const rightGroup = document.createElement('div');
+    rightGroup.style.cssText = 'display:flex;align-items:center;gap:6px';
+    if(midiBadge){
+      midiBadge.style.cssText = 'display:inline-flex !important;align-items:center;gap:5px;background:#1c1c24;padding:4px 9px;border-radius:8px;border:1px solid #32323a;cursor:pointer;font-size:11px;height:24px;box-sizing:border-box';
+      rightGroup.appendChild(midiBadge);
+    }
+
+    bar.innerHTML = '';
+    bar.append(artGroup, rightGroup);
+
+    if(connRow && !connRow.children.length){
+      connRow.remove();
+    }
+  }, 700);
+})();
+
+// === ПЕРЕНОС УПРАВЛЕНИЯ ART-RDM ВНУТРЬ ОКНА НАСТРОЕК ART-NET / sACN ===
+(function(){
+  const t = setInterval(() => {
+    const scanNodesBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Найти ноды'));
+    const rdmBtnTop = document.getElementById('btnMaRdm');
+    const topRow = document.getElementById('maTopRow');
+    if(!scanNodesBtn) return;
+    clearInterval(t);
+
+    const mbox = scanNodesBtn.closest('.mbox');
+    if(!mbox || document.getElementById('artNetRdmSection')) return;
+
+    // 1. Убираем старую кнопку RDM над клавиатурой MA2 и выравниваем ряд [Голос | Backup]
+    if(rdmBtnTop) rdmBtnTop.remove();
+    if(topRow){
+      topRow.style.gridTemplateColumns = '1fr 1fr';
+    }
+
+    // 2. Создаём встроенную секцию ART-RDM внутри окна Art-Net / sACN
+    const nodesWrap = scanNodesBtn.closest('div').parentElement;
+    const rdmSec = document.createElement('div');
+    rdmSec.id = 'artNetRdmSection';
+    rdmSec.style.cssText = 'display:flex;flex-direction:column;gap:5px;background:#121216;border:1px solid #2c4a3e;border-radius:9px;padding:7px';
+
+    const hdr = document.createElement('div');
+    hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center';
+    const title = document.createElement('span');
+    title.style.cssText = 'font-size:10px;font-weight:800;color:#34c759;letter-spacing:0.4px';
+    title.textContent = 'ART-RDM ПРИБОРЫ (АДРЕСАЦИЯ И IDENTIFY)';
+
+    const scanRdmBtn = document.createElement('button');
+    scanRdmBtn.type = 'button';
+    scanRdmBtn.id = 'btnNetRdmScan';
+    scanRdmBtn.className = 'b';
+    scanRdmBtn.textContent = '🔍 Поиск RDM';
+    scanRdmBtn.style.cssText = 'padding:3px 8px;font-size:10px;font-weight:800;color:#34c759;border-color:rgba(52,199,89,0.5)';
+    hdr.append(title, scanRdmBtn);
+
+    const rdmList = document.createElement('div');
+    rdmList.id = 'netRdmDevicesList';
+    rdmList.style.cssText = 'display:flex;flex-direction:column;gap:4px;max-height:135px;overflow-y:auto';
+    rdmList.innerHTML = '<span style="font-size:11px;color:#636366">Нажмите «Поиск RDM» для сканирования устройств по Art-RDM...</span>';
+
+    rdmSec.append(hdr, rdmList);
+    nodesWrap.insertAdjacentElement('afterend', rdmSec);
+
+    function drawNetRdmList(){
+      const list = window.rdmFoundList || [];
+      rdmList.innerHTML = '';
+      if(!list.length){
+        rdmList.innerHTML = '<span style="font-size:11px;color:#8e8e93">Ожидание ответов ArtTodData / ArtRdm...</span>';
+        return;
+      }
+      list.forEach(dev => {
+        const uidFmt = (dev.uid.match(/.{1,4}/g) || [dev.uid]).join(':');
+        const row = document.createElement('div');
+        row.style.cssText = 'display:grid;grid-template-columns:98px 1fr 96px 46px 68px;gap:4px;align-items:center;background:#1c1c22;padding:4px 6px;border-radius:6px;border:1px solid #2e2e36;font-size:10.5px';
+
+        const uEl = document.createElement('span');
+        uEl.style.cssText = 'font-family:monospace;font-size:9.5px;color:#5ac8fa';
+        uEl.textContent = uidFmt;
+
+        const nEl = document.createElement('span');
+        nEl.style.cssText = 'font-weight:700;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+        nEl.textContent = dev.label + (dev.ch ? ' (' + dev.ch + 'ch)' : '');
+
+        const aBox = document.createElement('div');
+        aBox.style.cssText = 'display:flex;gap:3px;align-items:center';
+        const aInp = document.createElement('input');
+        aInp.type = 'number'; aInp.min = '1'; aInp.max = '512'; aInp.value = dev.addr;
+        aInp.style.cssText = 'width:42px;background:#0b0b0e;color:#34c759;border:1px solid #3a3a45;border-radius:4px;padding:2px;font-size:10.5px;font-weight:800;text-align:center';
+        aInp.onkeydown = e => e.stopPropagation();
+
+        const setB = document.createElement('button');
+        setB.type = 'button'; setB.className = 'b'; setB.textContent = 'Set';
+        setB.style.cssText = 'padding:2px 5px;font-size:9.5px;font-weight:800';
+        setB.onclick = () => {
+          if(typeof ws !== 'undefined' && ws && ws.readyState === 1){
+            ws.send(JSON.stringify({ type: 'RDM_SET_ADDR', uid: dev.uid, addr: +aInp.value || 1, univ: dev.univ }));
+          }
+        };
+        aBox.append(aInp, setB);
+
+        const idB = document.createElement('button');
+        idB.type = 'button'; idB.className = 'b' + (dev.idOn ? ' act' : ''); idB.textContent = '💡 ID';
+        idB.style.cssText = 'padding:2px 4px;font-size:9.5px;text-align:center';
+        idB.onclick = () => {
+          if(typeof ws !== 'undefined' && ws && ws.readyState === 1){
+            ws.send(JSON.stringify({ type: 'RDM_IDENTIFY', uid: dev.uid, univ: dev.univ }));
+          }
+        };
+
+        const addB = document.createElement('button');
+        addB.type = 'button'; addB.className = 'b'; addB.textContent = '+ Патч';
+        addB.style.cssText = 'padding:2px 5px;font-size:9.5px;font-weight:800;color:#ff9500;text-align:center';
+        addB.onclick = () => {
+          const allP = typeof LIB !== 'undefined' ? Object.values(LIB).flat() : [];
+          const match = allP.find(p => p.ch === dev.ch) || allP[0] || { id: 'arri_1' };
+          fx.push({ id: Date.now(), n: dev.label, a: dev.addr, p: match.id, mode: 'cct', d: 0, cd: 0, c: 5600, t: 0, h: 0, sat: 100, e: 'none', s: 1, lx: 40, ly: 40 });
+          save(); ui(); rnd(); rndLayout();
+          if(window.renderSidusPatch) window.renderSidusPatch();
+        };
+
+        row.append(uEl, nEl, aBox, idB, addB);
+        rdmList.appendChild(row);
+      });
+    }
+
+    scanRdmBtn.onclick = () => {
+      window.rdmFoundList = [];
+      rdmList.innerHTML = '<span style="font-size:11px;color:#34c759">Сканирование RDM-устройств (ArtTodRequest)...</span>';
+      const uInp = document.getElementById('inpNetUniv');
+      const targetUniv = uInp ? (+uInp.value || 0) : (window.netCfg ? window.netCfg.univ : 0);
+      if(typeof ws !== 'undefined' && ws && ws.readyState === 1){
+        ws.send(JSON.stringify({ type: 'RDM_SCAN', univ: targetUniv }));
+      }
+    };
+
+    // Обновляем список RDM в окне Art-Net при получении ответа от сервера
+    setInterval(() => {
+      if(typeof ws === 'undefined' || !ws || ws._netRdmHooked) return;
+      ws._netRdmHooked = true;
+      ws.addEventListener('message', ev => {
+        try {
+          const d = JSON.parse(ev.data);
+          if(d.type === 'RDM_LIST'){
+            window.rdmFoundList = d.devices || [];
+            drawNetRdmList();
+          }
+        } catch(e){}
+      });
+    }, 300);
+  }, 600);
+})();
+
+// === ФИКСАЦИЯ "ГРУППЫ" НАВЕРХУ НАД СПИСКОМ ПРИБОРОВ ===
+(function(){
+  const t = setInterval(() => {
+    const fixBtn = document.getElementById('tabFixBtn');
+    const grpBtn = document.getElementById('tabGrpBtn');
+    const fixBody = document.getElementById('fixTabBody');
+    const grpBody = document.getElementById('grpTabBody');
+    if(!fixBtn || !grpBtn || !fixBody || !grpBody || grpBtn._movedTop) return;
+    clearInterval(t);
+    grpBtn._movedTop = true;
+
+    const leftP = fixBtn.parentElement;
+
+    // Ставим Группы сразу перед Приборами, чтобы они не улетали вниз экрана
+    leftP.insertBefore(grpBtn, fixBtn);
+    leftP.insertBefore(grpBody, fixBtn);
+
+    // Ограничиваем высоту раскрытых групп, чтобы список приборов ниже всегда оставался доступным
+    grpBody.style.maxHeight = '34%';
+    grpBody.style.flex = '0 0 auto';
+    fixBody.style.flex = '1 1 auto';
+    fixBody.style.minHeight = '0';
+  }, 600);
+})();
+
+// === ПЕРЕНОС КНОПКИ MIDI В ЛЕВУЮ ГРУППУ ВЕРХНЕЙ ПАНЕЛИ ===
+(function(){
+  const t = setInterval(() => {
+    const artGroup = document.getElementById('topArtNetBar');
+    const midiBadge = document.getElementById('midiBadge');
+    if(!artGroup || !midiBadge) return;
+    clearInterval(t);
+
+    const oldParent = midiBadge.parentElement;
+    artGroup.appendChild(midiBadge);
+
+    // Если правый контейнер опустел — убираем его
+    if(oldParent && oldParent !== artGroup && !oldParent.children.length){
+      oldParent.remove();
+    }
+  }, 750);
+})();
+
+// === ЧИСТЫЙ ТЕКСТ БЕЗ ЗНАЧКОВ ДЛЯ КНОПОК "НОДЫ" И "ПРОЕКТ" В ШАПКЕ ===
+(function(){
+  const t = setInterval(() => {
+    const pollBtn = document.getElementById('btnTopArtPoll');
+    const projBtn = document.getElementById('btnTopProject');
+    if(!pollBtn || !projBtn) return;
+    clearInterval(t);
+
+    pollBtn.textContent = 'Ноды';
+    projBtn.textContent = 'Проект';
+  }, 750);
 })();
