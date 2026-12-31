@@ -1,4 +1,4 @@
-(function(){
+﻿(function(){
   const artBuf = new Uint8Array(530);
   [65,114,116,45,78,101,116,0].forEach((b,i)=>artBuf[i]=b);
   artBuf[8]=0x00; artBuf[9]=0x50; artBuf[10]=0x00; artBuf[11]=14; artBuf[16]=0x02; artBuf[17]=0x00;
@@ -68,13 +68,13 @@
     const cfg = getActualNetCfg();
     const targets = new Set([
       (cfg.ip || '192.168.4.1').trim(),
+      '192.168.4.1',
       '255.255.255.255',
       '192.168.4.255',
       '192.168.1.255',
       '192.168.0.255',
       '2.255.255.255'
     ]);
-    // Если задан конкретный IP (например 192.168.31.50), добавляем его broadcast .255
     const mSub = (cfg.ip || '').match(/^(\d+\.\d+\.\d+)\.\d+$/);
     if(mSub) targets.add(mSub[1] + '.255');
     targets.forEach(ip => {
@@ -130,6 +130,14 @@
     }, 450);
   }, 500);
 
+  setInterval(() => {
+    const st = document.getElementById('status');
+    if(st && st.textContent.includes('Offline')){
+      st.textContent = window.AndroidNativeUdp ? '• Art-Net Ready' : '• UDP Bridge Ready';
+      st.style.color = '#34c759';
+    }
+  }, 600);
+
   const NativeBridgeWS = function(){
     this.readyState = 1;
     this.addEventListener = (ev, fn) => { if(ev === 'message') listeners.add(fn); };
@@ -146,13 +154,4 @@
   };
   NativeBridgeWS.OPEN = 1;
   window.WebSocket = NativeBridgeWS;
-
-  // Принудительно показываем Art-Net Ready вместо Offline в Android-версии
-  setInterval(() => {
-    const st = document.getElementById('status');
-    if(st && st.textContent.includes('Offline')){
-      st.textContent = window.AndroidNativeUdp ? '• Art-Net Ready' : '• UDP Bridge Ready';
-      st.style.color = '#34c759';
-    }
-  }, 600);
 })();
