@@ -1,38 +1,113 @@
 ﻿package ru.gafferdesk.pro;
-import android.content.Context;import android.net.wifi.WifiManager;import android.os.Bundle;import android.util.Base64;
-import android.webkit.JavascriptInterface;import android.webkit.WebView;import com.getcapacitor.BridgeActivity;
-import java.net.*;import java.util.Collections;import java.util.concurrent.*;
+import android.os.Bundle;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import com.getcapacitor.BridgeActivity;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.util.Collections;
+
 public class MainActivity extends BridgeActivity {
-  private DatagramSocket sock; private WifiManager.MulticastLock lock;
-  private final ExecutorService ex = Executors.newSingleThreadExecutor();
-  private volatile boolean run = false; private long tx=0,rx=0; private String err="OK";
-  @Override public void onCreate(Bundle s) {
-    super.onCreate(s);
-    try { WifiManager w=(WifiManager)getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-      if(w!=null){lock=w.createMulticastLock("gd_artnet");lock.setReferenceCounted(true);lock.acquire();} } catch(Exception ignored){}
-    startUdp(); WebView wv=getBridge().getWebView();
-    if(wv!=null) wv.addJavascriptInterface(new UdpBridge(),"AndroidNativeUdp");
-  }
-  private synchronized void startUdp() {
-    try { if(sock!=null&&!sock.isClosed())return; sock=new DatagramSocket(null); sock.setReuseAddress(true); sock.setBroadcast(true); sock.bind(new InetSocketAddress(6454)); run=true;
-      Thread t=new Thread(()->{ byte[] b=new byte[1024]; while(run&&sock!=null&&!sock.isClosed()){ try {
-        DatagramPacket p=new DatagramPacket(b,b.length); sock.receive(p); int l=p.getLength();
-        if(l>0){ rx++; byte[] sl=new byte[l]; System.arraycopy(p.getData(),0,sl,0,l);
-          final String b64=Base64.encodeToString(sl,Base64.NO_WRAP), ip=p.getAddress()!=null?p.getAddress().getHostAddress():"0.0.0.0";
-          runOnUiThread(()->{ WebView wv=getBridge()!=null?getBridge().getWebView():null; if(wv!=null) wv.evaluateJavascript("window.onAndroidUdpPacket?.('"+ip+"','"+b64+"');",null); }); }
-      } catch(Exception e){ if(run)err=e.getMessage(); } } }); t.setDaemon(true); t.start();
-    } catch(Exception e){ err="Bind6454:"+e.getMessage(); try{sock=new DatagramSocket();sock.setBroadcast(true);}catch(Exception ignored){} }
-  }
-  @Override public void onDestroy() { run=false; ex.shutdownNow(); try{if(lock!=null&&lock.isHeld())lock.release();if(sock!=null)sock.close();}catch(Exception ignored){} super.onDestroy(); }
-  public class UdpBridge {
-    @JavascriptInterface public void sendPacket(String ip,int port,String b64,boolean bc) {
-      ex.execute(()->{ try{ if(sock==null||sock.isClosed())startUdp(); byte[] d=Base64.decode(b64,Base64.DEFAULT); sock.send(new DatagramPacket(d,d.length,InetAddress.getByName(ip),port)); tx++; }catch(Exception e){err=e.getMessage();} });
+    private DatagramSocket udpSocket;
+    private volatile boolean running = false;
+    private long txCount = 0;
+    private long rxCount = 0;
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        initUdp();
+        WebView wv = getBridge().getWebView();
+        if (wv != null) {
+            wv.addJavascriptInterface(new UdpBridge(), "AndroidNativeUdp");
+        }
     }
-    @JavascriptInterface public String getStats() {
-      String wip="no-wifi"; try{ for(NetworkInterface i:Collections.list(NetworkInterface.getNetworkInterfaces())){ if(!i.isUp()||i.isLoopback())continue;
-        for(InetAddress a:Collections.list(i.getInetAddresses())){ String s=a.getHostAddress(); if(s!=null&&s.indexOf(':')<0&&!s.startsWith("127.")){wip=s;break;} } } }catch(Exception ignored){}
-      return "IP:"+wip+" | TX:"+tx+" RX:"+rx+" ("+err+")";
+
+    private void initUdp() {
+        try {
+            if (udpSocket != null && !udpSocket.isClosed()) return;
+            udpSocket = new DatagramSocket(null);
+            udpSocket.setReuseAddress(true);
+            udpSocket.setBroadcast(true);
+            udpSocket.bind(new InetSocketAddress(6454));
+            running = true;
+            Thread rx = new Thread(() -> {
+                byte[] buf = new byte[1024];
+                while (running && udpSocket != null && !udpSocket.isClosed()) {
+                    try {
+                        DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                        udpSocket.receive(pkt);
+                        int len = pkt.getLength();
+                        if (len > 0) {
+                            rxCount++;
+                            byte[] data = new byte[len];
+                            System.arraycopy(pkt.getData(), 0, data, 0, len);
+                            final String b64 = Base64.encodeToString(data, Base64.NO_WRAP);
+                            final String src = pkt.getAddress() != null ? pkt.getAddress().getHostAddress() : "0.0.0.0";
+                            runOnUiThread(() -> {
+                                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                                if (wv != null) {
+                                    wv.evaluateJavascript("if(window.onAndroidUdpPacket)window.onAndroidUdpPacket('" + src + "','" + b64 + "');", null);
+                                }
+                            });
+                        }
+                    } catch (Exception ignored) {}
+                }
+            });
+            rx.setDaemon(true);
+            rx.start();
+        } catch (Exception e) {
+            try {
+                udpSocket = new DatagramSocket();
+                udpSocket.setBroadcast(true);
+            } catch (Exception ignored) {}
+        }
     }
-  }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        if (udpSocket != null) {
+            try { udpSocket.close(); } catch (Exception ignored) {}
+        }
+        super.onDestroy();
+    }
+
+    public class UdpBridge {
+        @JavascriptInterface
+        public void sendPacket(String ip, int port, String base64Data, boolean broadcastAll) {
+            new Thread(() -> {
+                try {
+                    if (udpSocket == null || udpSocket.isClosed()) initUdp();
+                    byte[] raw = Base64.decode(base64Data, Base64.DEFAULT);
+                    InetAddress target = InetAddress.getByName(broadcastAll ? "255.255.255.255" : ip);
+                    udpSocket.send(new DatagramPacket(raw, raw.length, target, port));
+                    txCount++;
+                } catch (Exception ignored) {}
+            }).start();
+        }
+
+        @JavascriptInterface
+        public String getStats() {
+            String ipStr = "0.0.0.0";
+            try {
+                for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                    if (!ni.isUp() || ni.isLoopback()) continue;
+                    for (InetAddress ia : Collections.list(ni.getInetAddresses())) {
+                        String s = ia.getHostAddress();
+                        if (s != null && s.indexOf(':') < 0 && !s.startsWith("127.")) {
+                            ipStr = s;
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            return "IP: " + ipStr + " | TX: " + txCount + " | RX: " + rxCount;
+        }
+    }
 }
 
