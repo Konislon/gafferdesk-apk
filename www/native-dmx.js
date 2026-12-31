@@ -15,6 +15,7 @@
 
   let seq = 0;
   window.udpDiagStatus = 'Ожидание отправки...';
+  window.lastPollInfo = 'Poll не запускался';
   const artNodesMap = new Map();
   const listeners = new Set();
 
@@ -36,7 +37,7 @@
       window.udpDiagStatus = 'OK DirectUDP -> ' + ip + ':' + port;
       return true;
     }
-    window.udpDiagStatus = 'ОШИБКА: MainActivity.java на GitHub ещё старый!';
+    window.udpDiagStatus = 'ОШИБКА: нет AndroidNativeUdp';
     return false;
   }
 
@@ -60,33 +61,33 @@
     }
   }
 
-  function sendNativeArtPoll(){
+  window.sendNativeArtPoll = function(){
+    artNodesMap.clear();
     const poll = new Uint8Array(14);
     [65,114,116,45,78,101,116,0].forEach((b,i)=>poll[i]=b);
     poll[8] = 0x00; poll[9] = 0x20; poll[11] = 14; poll[12] = 0x02;
     const b64 = toB64(poll);
     const cfg = getActualNetCfg();
-    const targets = new Set([
+    const targets = [
       (cfg.ip || '192.168.4.1').trim(),
       '192.168.4.1',
-      '255.255.255.255',
       '192.168.4.255',
       '192.168.1.255',
       '192.168.0.255',
-      '2.255.255.255'
-    ]);
-    const mSub = (cfg.ip || '').match(/^(\d+\.\d+\.\d+)\.\d+$/);
-    if(mSub) targets.add(mSub[1] + '.255');
-    targets.forEach(ip => {
-      if(ip) transmitUdp(ip, 6454, b64, ip.endsWith('.255'));
-    });
-  }
+      '2.255.255.255',
+      '255.255.255.255'
+    ];
+    const uniq = [...new Set(targets.filter(Boolean))];
+    uniq.forEach(ip => transmitUdp(ip, 6454, b64, ip.endsWith('.255')));
+    window.lastPollInfo = 'Poll отправлен (' + uniq.length + ' адр.) в ' + new Date().toLocaleTimeString();
+  };
 
   window.onAndroidUdpPacket = function(srcIp, b64){
     try {
       const msg = fromB64(b64);
       if(msg.length < 12) return;
       const op = msg[8] | (msg[9] << 8);
+      window.lastPollInfo = 'RX UDP от ' + srcIp + ' op=0x' + op.toString(16);
       if(op === 0x2100 && msg.length >= 200){
         const rawIp = msg[10] + '.' + msg[11] + '.' + msg[12] + '.' + msg[13];
         const ip = rawIp !== '0.0.0.0' ? rawIp : srcIp;
@@ -99,6 +100,16 @@
     } catch(e){}
   };
 
+  // Прямой перехват кликов по кнопкам поиска нод в интерфейсе (обходит любые блокировки ws.send)
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('button');
+    if(!btn) return;
+    if(btn.id === 'btnTopArtPoll' || /найти ноды/i.test(btn.textContent)){
+      window.sendNativeArtPoll();
+      setTimeout(window.sendNativeArtPoll, 250);
+    }
+  }, true);
+
   const uiWait = setInterval(() => {
     const ipInp = document.getElementById('inpNetIp');
     if(!ipInp || document.getElementById('androidUdpDiagBox')) return;
@@ -108,7 +119,7 @@
     const box = document.createElement('div');
     box.id = 'androidUdpDiagBox';
     box.style.cssText = 'display:flex;flex-direction:column;gap:5px;background:#0e1216;border:1px solid #2e3b4e;border-radius:8px;padding:7px;font-size:11px';
-    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:800;color:#5ac8fa">📡 ДИАГНОСТИКА ANDROID UDP</span><button class="b" id="btnTestAll512" style="padding:3px 8px;font-size:10px;font-weight:900;background:#ff9500!important;color:#000!important">⚡ Тест 512 ch FULL</button></div><div id="diagLocalIpLbl" style="color:#aeaeb2;font-family:monospace">Wi-Fi / Счётчик: проверка...</div><div id="diagTxStatusLbl" style="color:#34c759;font-family:monospace;font-weight:700">Статус: ожидание...</div>';
+    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:800;color:#5ac8fa">📡 ДИАГНОСТИКА ANDROID UDP</span><button class="b" id="btnTestAll512" style="padding:3px 8px;font-size:10px;font-weight:900;background:#ff9500!important;color:#000!important">⚡ Тест 512 ch FULL</button></div><div id="diagLocalIpLbl" style="color:#aeaeb2;font-family:monospace">Wi-Fi / Счётчик: проверка...</div><div id="diagTxStatusLbl" style="color:#34c759;font-family:monospace;font-weight:700">Статус: ожидание...</div><div id="diagPollLbl" style="color:#ffd60a;font-family:monospace">Poll: ожидание...</div>';
     mbox.insertBefore(box, mbox.lastElementChild);
 
     document.getElementById('btnTestAll512').onclick = () => {
@@ -120,6 +131,7 @@
     setInterval(() => {
       const stLbl = document.getElementById('diagTxStatusLbl');
       const ipLbl = document.getElementById('diagLocalIpLbl');
+      const plLbl = document.getElementById('diagPollLbl');
       if(stLbl){
         stLbl.textContent = window.udpDiagStatus;
         stLbl.style.color = window.udpDiagStatus.startsWith('ОШИБКА') ? '#ff453a' : '#34c759';
@@ -127,6 +139,7 @@
       if(ipLbl && window.AndroidNativeUdp && window.AndroidNativeUdp.getStats){
         ipLbl.textContent = window.AndroidNativeUdp.getStats();
       }
+      if(plLbl) plLbl.textContent = window.lastPollInfo;
     }, 450);
   }, 500);
 
@@ -147,7 +160,7 @@
         const d = JSON.parse(raw);
         if(d.type === 'SET') sendNativeDMX(d.u, d.ch);
         else if(d.type === 'NET' && d.cfg) localStorage.setItem('gd_net_cfg', JSON.stringify(d.cfg));
-        else if(d.type === 'ART_POLL'){ artNodesMap.clear(); sendNativeArtPoll(); }
+        else if(d.type === 'ART_POLL') window.sendNativeArtPoll();
       } catch(e){}
     };
     setTimeout(() => { if(typeof this.onopen === 'function') this.onopen(); }, 50);
