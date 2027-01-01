@@ -16,26 +16,21 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Prepare Capacitor iOS & Native Swift UDP Plugin
+      - name: Prepare Capacitor 5 iOS & Native Swift UDP Plugin
         run: |
           rm -rf ios
           npm install
-          npm install @capacitor/ios
+          npm install @capacitor/ios@^5.0.0 --legacy-peer-deps
           npx cap add ios
 
+          # 1. Нативный Swift-сокет UDP для Art-Net / sACN
           cat << 'EOF' > ios/App/App/DmxUdpPlugin.swift
           import Foundation
           import Capacitor
           import Darwin
 
           @objc(DmxUdpPlugin)
-          public class DmxUdpPlugin: CAPPlugin, CAPBridgedPlugin {
-              public let identifier = "DmxUdpPlugin"
-              public let jsName = "DmxUdp"
-              public let pluginMethods: [CAPPluginMethod] = [
-                  CAPPluginMethod(name: "send", returnType: CAPPluginReturnPromise)
-              ]
-
+          public class DmxUdpPlugin: CAPPlugin {
               private var sock: Int32 = -1
               private var running = false
 
@@ -125,23 +120,28 @@ jobs:
           }
           EOF
 
+          # 2. Регистрация плагина для Capacitor 5 через Objective-C мост
+          cat << 'EOF' > ios/App/App/DmxUdpPlugin.m
+          #import <Foundation/Foundation.h>
+          #import <Capacitor/Capacitor.h>
+
+          CAP_PLUGIN(DmxUdpPlugin, "DmxUdp",
+              CAP_PLUGIN_METHOD(send, CAPPluginReturnPromise);
+          )
+          EOF
+
+          # 3. Добавляем оба файла в Xcode-проект
+          gem install xcodeproj --no-document || true
           ruby -e '
             require "xcodeproj"
             proj = Xcodeproj::Project.open("ios/App/App.xcodeproj")
             target = proj.targets.first
             group = proj.main_group["App"]
-            file = group.new_file("DmxUdpPlugin.swift")
-            target.add_file_references([file])
+            f1 = group.new_file("DmxUdpPlugin.swift")
+            f2 = group.new_file("DmxUdpPlugin.m")
+            target.add_file_references([f1, f2])
             proj.save
-          ' || (gem install xcodeproj && ruby -e '
-            require "xcodeproj"
-            proj = Xcodeproj::Project.open("ios/App/App.xcodeproj")
-            target = proj.targets.first
-            group = proj.main_group["App"]
-            file = group.new_file("DmxUdpPlugin.swift")
-            target.add_file_references([file])
-            proj.save
-          ')
+          '
 
           PLIST="ios/App/App/Info.plist"
           /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'GafferDesk Pro использует локальную сеть для отправки Art-Net и sACN на световые ноды.'" "$PLIST" || true
