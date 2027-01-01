@@ -66,11 +66,28 @@ jobs:
                       }
                   }
               }
-              @objc func send(_ call: CAPPluginCall) {
-                  guard let b64 = call.getString("data"), let raw = Data(base64Encoded: b64) else { call.reject("Bad data"); return }
-                  let ip = call.getString("ip") ?? "255.255.255.255"
-                  let port = UInt16(call.getInt("port") ?? 6454)
-                  if sock < 0 { setupSocket() }
+              private func getSubnetBroadcasts() -> [String] {
+                  var list = ["255.255.255.255", "2.255.255.255", "10.255.255.255"]
+                  var ifaddr: UnsafeMutablePointer<ifaddrs>?
+                  if getifaddrs(&ifaddr) == 0 {
+                      var ptr = ifaddr
+                      while ptr != nil {
+                          defer { ptr = ptr?.pointee.ifa_next }
+                          guard let iface = ptr?.pointee else { continue }
+                          if iface.ifa_addr.pointee.sa_family == UInt8(AF_INET) {
+                              let name = String(cString: iface.ifa_name)
+                              if name != "lo0", let dst = iface.ifa_dstaddr {
+                                  var addr = dst.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                                  let bcast = String(cString: inet_ntoa(addr))
+                                  if !list.contains(bcast) { list.append(bcast) }
+                              }
+                          }
+                      }
+                      freeifaddrs(ifaddr)
+                  }
+                  return list
+              }
+              private func sendRaw(_ raw: Data, to ip: String, port: UInt16) {
                   var dest = sockaddr_in()
                   dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
                   dest.sin_family = sa_family_t(AF_INET)
@@ -80,6 +97,18 @@ jobs:
                       guard let base = ptr.baseAddress else { return }
                       _ = withUnsafePointer(to: &dest) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(self.sock, base, raw.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
                   }
+              }
+              @objc func send(_ call: CAPPluginCall) {
+                  guard let b64 = call.getString("data"), let raw = Data(base64Encoded: b64) else { call.reject("Bad data"); return }
+                  let ip = call.getString("ip") ?? "255.255.255.255"
+                  let port = UInt16(call.getInt("port") ?? 6454)
+                  let bcastAll = call.getBool("broadcastAll") ?? false
+                  if sock < 0 { setupSocket() }
+                  if bcastAll || ip == "255.255.255.255" {
+                      for targetIp in getSubnetBroadcasts() { sendRaw(raw, to: targetIp, port: port) }
+                  } else {
+                      sendRaw(raw, to: ip, port: port)
+                  }
                   call.resolve()
               }
           }
@@ -88,22 +117,37 @@ jobs:
           #import <Capacitor/Capacitor.h>
           CAP_PLUGIN(DmxUdpPlugin, "DmxUdp", CAP_PLUGIN_METHOD(send, CAPPluginReturnPromise);)
           """
-          vc = """import UIKit
+          appdel = """import UIKit
           import Capacitor
 
-          class ViewController: CAPBridgeViewController {
-              override open func capacitorDidLoad() {
-                  bridge?.registerPluginInstance(DmxUdpPlugin())
+          @UIApplicationMain
+          class AppDelegate: UIResponder, UIApplicationDelegate {
+              var window: UIWindow?
+              func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+                  DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                      if let vc = self.window?.rootViewController as? CAPBridgeViewController {
+                          vc.bridge?.registerPluginInstance(DmxUdpPlugin())
+                      }
+                  }
+                  return true
+              }
+              func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+                  return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
+              }
+              func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+                  return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
               }
           }
           """
           open("ios/App/App/DmxUdpPlugin.swift", "w").write(swift)
           open("ios/App/App/DmxUdpPlugin.m", "w").write(objc)
-          open("ios/App/App/ViewController.swift", "w").write(vc)
+          open("ios/App/App/AppDelegate.swift", "w").write(appdel)
           '
           gem install xcodeproj --no-document || true
-          ruby -e 'require "xcodeproj"; p = Xcodeproj::Project.open("ios/App/App.xcodeproj"); t = p.targets.first; g = p.main_group["App"]; t.add_file_references([g.new_file("DmxUdpPlugin.swift"), g.new_file("DmxUdpPlugin.m"), g.new_file("ViewController.swift")]); p.save'
+          ruby -e 'require "xcodeproj"; p = Xcodeproj::Project.open("ios/App/App.xcodeproj"); t = p.targets.first; g = p.main_group["App"]; t.add_file_references([g.new_file("DmxUdpPlugin.swift"), g.new_file("DmxUdpPlugin.m")]); p.save'
           /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'Art-Net and sACN lighting control'" ios/App/App/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" ios/App/App/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string '_artnet._udp'" ios/App/App/Info.plist || true
           /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" ios/App/App/Info.plist || true
           /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" ios/App/App/Info.plist || true
           npx cap sync ios
