@@ -9,37 +9,22 @@ jobs:
   build-ios:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4name: Build iOS IPA (TrollStore)
-
-on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
-
-jobs:
-  build-ios:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Prepare Capacitor 5 iOS & Native Swift UDP Plugin
+      - name: Install Capacitor 5 iOS and generate plugin
         run: |
           rm -rf ios
           npm install
-          npm install @capacitor/ios@^5.0.0 --legacy-peer-deps
+          npm install "@capacitor/ios@^5.0.0" --legacy-peer-deps
           npx cap add ios
-
-          # 1. Нативный Swift-сокет UDP для Art-Net / sACN
-          cat << 'EOF' > ios/App/App/DmxUdpPlugin.swift
-          import Foundation
+          python3 -c '
+          swift = """import Foundation
           import Capacitor
           import Darwin
 
@@ -47,302 +32,76 @@ jobs:
           public class DmxUdpPlugin: CAPPlugin {
               private var sock: Int32 = -1
               private var running = false
-
-              override public func load() {
-                  setupSocket()
-              }
-
+              override public func load() { setupSocket() }
               private func setupSocket() {
                   if sock >= 0 { close(sock) }
                   sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
                   guard sock >= 0 else { return }
-
                   var yes: Int32 = 1
                   setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
                   setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
-
                   var addr = sockaddr_in()
                   addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
                   addr.sin_family = sa_family_t(AF_INET)
                   addr.sin_port = in_port_t(6454).bigEndian
                   addr.sin_addr = in_addr(s_addr: INADDR_ANY)
-
-                  let bindRes = withUnsafePointer(to: &addr) {
-                      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                          bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                      }
-                  }
-                  if bindRes < 0 {
+                  let res = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+                  if res < 0 {
                       addr.sin_port = 0
-                      _ = withUnsafePointer(to: &addr) {
-                          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                              bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                          }
-                      }
+                      _ = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
                   }
-
                   running = true
                   DispatchQueue.global(qos: .userInteractive).async { [weak self] in
                       guard let self = self else { return }
                       var buf = [UInt8](repeating: 0, count: 2048)
-                      var srcAddr = sockaddr_in()
-                      var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-
+                      var src = sockaddr_in()
+                      var len = socklen_t(MemoryLayout<sockaddr_in>.size)
                       while self.running && self.sock >= 0 {
-                          let n = withUnsafeMutablePointer(to: &srcAddr) {
-                              $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                                  recvfrom(self.sock, &buf, buf.count, 0, $0, &srcLen)
-                              }
-                          }
+                          let n = withUnsafeMutablePointer(to: &src) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(self.sock, &buf, buf.count, 0, $0, &len) } }
                           if n > 0 {
-                              let data = Data(bytes: buf, count: n)
-                              let b64 = data.base64EncodedString()
-                              let ipStr = String(cString: inet_ntoa(srcAddr.sin_addr))
-                              self.notifyListeners("udpPacket", data: ["ip": ipStr, "data": b64])
+                              let b64 = Data(bytes: buf, count: n).base64EncodedString()
+                              let ip = String(cString: inet_ntoa(src.sin_addr))
+                              self.notifyListeners("udpPacket", data: ["ip": ip, "data": b64])
                           }
                       }
                   }
               }
-
               @objc func send(_ call: CAPPluginCall) {
-                  guard let b64 = call.getString("data"),
-                        let raw = Data(base64Encoded: b64) else {
-                      call.reject("Invalid base64 data")
-                      return
-                  }
+                  guard let b64 = call.getString("data"), let raw = Data(base64Encoded: b64) else { call.reject("Bad data"); return }
                   let ip = call.getString("ip") ?? "255.255.255.255"
                   let port = UInt16(call.getInt("port") ?? 6454)
-
                   if sock < 0 { setupSocket() }
-
                   var dest = sockaddr_in()
                   dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
                   dest.sin_family = sa_family_t(AF_INET)
                   dest.sin_port = port.bigEndian
                   inet_pton(AF_INET, ip, &dest.sin_addr)
-
-                  raw.withUnsafeBytes { rawBuf in
-                      guard let ptr = rawBuf.baseAddress else { return }
-                      _ = withUnsafePointer(to: &dest) {
-                          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                              sendto(self.sock, ptr, raw.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                          }
-                      }
+                  raw.withUnsafeBytes { ptr in
+                      guard let base = ptr.baseAddress else { return }
+                      _ = withUnsafePointer(to: &dest) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(self.sock, base, raw.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
                   }
                   call.resolve()
               }
           }
-          EOF
-
-          # 2. Регистрация плагина для Capacitor 5 через Objective-C мост
-          cat << 'EOF' > ios/App/App/DmxUdpPlugin.m
-          #import <Foundation/Foundation.h>
+          """
+          objc = """#import <Foundation/Foundation.h>
           #import <Capacitor/Capacitor.h>
-
-          CAP_PLUGIN(DmxUdpPlugin, "DmxUdp",
-              CAP_PLUGIN_METHOD(send, CAPPluginReturnPromise);
-          )
-          EOF
-
-          # 3. Добавляем оба файла в Xcode-проект
-          gem install xcodeproj --no-document || true
-          ruby -e '
-            require "xcodeproj"
-            proj = Xcodeproj::Project.open("ios/App/App.xcodeproj")
-            target = proj.targets.first
-            group = proj.main_group["App"]
-            f1 = group.new_file("DmxUdpPlugin.swift")
-            f2 = group.new_file("DmxUdpPlugin.m")
-            target.add_file_references([f1, f2])
-            proj.save
+          CAP_PLUGIN(DmxUdpPlugin, "DmxUdp", CAP_PLUGIN_METHOD(send, CAPPluginReturnPromise);)
+          """
+          open("ios/App/App/DmxUdpPlugin.swift", "w").write(swift)
+          open("ios/App/App/DmxUdpPlugin.m", "w").write(objc)
           '
-
-          PLIST="ios/App/App/Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'GafferDesk Pro использует локальную сеть для отправки Art-Net и sACN на световые ноды.'" "$PLIST" || true
-          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$PLIST" || true
-          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST" || true
-
+          gem install xcodeproj --no-document || true
+          ruby -e 'require "xcodeproj"; p = Xcodeproj::Project.open("ios/App/App.xcodeproj"); t = p.targets.first; g = p.main_group["App"]; t.add_file_references([g.new_file("DmxUdpPlugin.swift"), g.new_file("DmxUdpPlugin.m")]); p.save'
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'Art-Net and sACN lighting control'" ios/App/App/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" ios/App/App/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" ios/App/App/Info.plist || true
           npx cap sync ios
 
-      - name: Build unsigned .app for iPadOS 15+
+      - name: Build unsigned .app
         run: |
-          cd ios/App
-          pod install
-          cd ../..
-          xcodebuild \
-            -workspace ios/App/App.xcworkspace \
-            -scheme App \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            build
-
-      - name: Package IPA for TrollStore
-        run: |
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/App.app Payload/GafferDeskPro.app
-          zip -r GafferDeskPro-iPad-TrollStore.ipa Payload
-
-      - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: GafferDeskPro-iPad-TrollStore
-          path: GafferDeskPro-iPad-TrollStore.ipa
-
-        with:
-          node-version: '20'
-
-      - name: Prepare Capacitor 5 iOS & Native Swift UDP Plugin
-        run: |
-          rm -rf ios
-          npm install
-          npm install @capacitor/ios@^5.0.0 --legacy-peer-deps
-          npx cap add ios
-
-          # 1. Нативный Swift-сокет UDP для Art-Net / sACN
-          cat << 'EOF' > ios/App/App/DmxUdpPlugin.swift
-          import Foundation
-          import Capacitor
-          import Darwin
-
-          @objc(DmxUdpPlugin)
-          public class DmxUdpPlugin: CAPPlugin {
-              private var sock: Int32 = -1
-              private var running = false
-
-              override public func load() {
-                  setupSocket()
-              }
-
-              private func setupSocket() {
-                  if sock >= 0 { close(sock) }
-                  sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-                  guard sock >= 0 else { return }
-
-                  var yes: Int32 = 1
-                  setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
-                  setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
-
-                  var addr = sockaddr_in()
-                  addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-                  addr.sin_family = sa_family_t(AF_INET)
-                  addr.sin_port = in_port_t(6454).bigEndian
-                  addr.sin_addr = in_addr(s_addr: INADDR_ANY)
-
-                  let bindRes = withUnsafePointer(to: &addr) {
-                      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                          bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                      }
-                  }
-                  if bindRes < 0 {
-                      addr.sin_port = 0
-                      _ = withUnsafePointer(to: &addr) {
-                          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                              bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                          }
-                      }
-                  }
-
-                  running = true
-                  DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-                      guard let self = self else { return }
-                      var buf = [UInt8](repeating: 0, count: 2048)
-                      var srcAddr = sockaddr_in()
-                      var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-
-                      while self.running && self.sock >= 0 {
-                          let n = withUnsafeMutablePointer(to: &srcAddr) {
-                              $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                                  recvfrom(self.sock, &buf, buf.count, 0, $0, &srcLen)
-                              }
-                          }
-                          if n > 0 {
-                              let data = Data(bytes: buf, count: n)
-                              let b64 = data.base64EncodedString()
-                              let ipStr = String(cString: inet_ntoa(srcAddr.sin_addr))
-                              self.notifyListeners("udpPacket", data: ["ip": ipStr, "data": b64])
-                          }
-                      }
-                  }
-              }
-
-              @objc func send(_ call: CAPPluginCall) {
-                  guard let b64 = call.getString("data"),
-                        let raw = Data(base64Encoded: b64) else {
-                      call.reject("Invalid base64 data")
-                      return
-                  }
-                  let ip = call.getString("ip") ?? "255.255.255.255"
-                  let port = UInt16(call.getInt("port") ?? 6454)
-
-                  if sock < 0 { setupSocket() }
-
-                  var dest = sockaddr_in()
-                  dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-                  dest.sin_family = sa_family_t(AF_INET)
-                  dest.sin_port = port.bigEndian
-                  inet_pton(AF_INET, ip, &dest.sin_addr)
-
-                  raw.withUnsafeBytes { rawBuf in
-                      guard let ptr = rawBuf.baseAddress else { return }
-                      _ = withUnsafePointer(to: &dest) {
-                          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                              sendto(self.sock, ptr, raw.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                          }
-                      }
-                  }
-                  call.resolve()
-              }
-          }
-          EOF
-
-          # 2. Регистрация плагина для Capacitor 5 через Objective-C мост
-          cat << 'EOF' > ios/App/App/DmxUdpPlugin.m
-          #import <Foundation/Foundation.h>
-          #import <Capacitor/Capacitor.h>
-
-          CAP_PLUGIN(DmxUdpPlugin, "DmxUdp",
-              CAP_PLUGIN_METHOD(send, CAPPluginReturnPromise);
-          )
-          EOF
-
-          # 3. Добавляем оба файла в Xcode-проект
-          gem install xcodeproj --no-document || true
-          ruby -e '
-            require "xcodeproj"
-            proj = Xcodeproj::Project.open("ios/App/App.xcodeproj")
-            target = proj.targets.first
-            group = proj.main_group["App"]
-            f1 = group.new_file("DmxUdpPlugin.swift")
-            f2 = group.new_file("DmxUdpPlugin.m")
-            target.add_file_references([f1, f2])
-            proj.save
-          '
-
-          PLIST="ios/App/App/Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'GafferDesk Pro использует локальную сеть для отправки Art-Net и sACN на световые ноды.'" "$PLIST" || true
-          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$PLIST" || true
-          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST" || true
-
-          npx cap sync ios
-
-      - name: Build unsigned .app for iPadOS 15+
-        run: |
-          xcodebuild \
-            -project ios/App/App.xcodeproj \
-            -scheme App \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+          cd ios/App && pod install && cd ../..
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release -sdk iphoneos -derivedDataPath build IPHONEOS_DEPLOYMENT_TARGET=15.0 CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
 
       - name: Package IPA for TrollStore
         run: |
