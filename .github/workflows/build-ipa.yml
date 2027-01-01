@@ -1,0 +1,61 @@
+name: Build iOS IPA (TrollStore)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies and Capacitor iOS
+        run: |
+          npm install
+          npm install @capacitor/ios
+          npx cap add ios || true
+          npx cap sync ios
+
+      - name: Configure Info.plist for Local Network (Art-Net / sACN) and iPadOS 15
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'GafferDesk Pro использует локальную сеть для отправки Art-Net и sACN на световые ноды.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string '_artnet._udp'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST" || true
+
+      - name: Build unsigned .app via xcodebuild
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package Payload into .ipa for TrollStore
+        run: |
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/App.app Payload/GafferDeskPro.app
+          zip -r GafferDeskPro-iPad-TrollStore.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GafferDeskPro-iPad-TrollStore
+          path: GafferDeskPro-iPad-TrollStore.ipa
