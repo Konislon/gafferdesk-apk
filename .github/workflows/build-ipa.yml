@@ -8,6 +8,8 @@ on:
 jobs:
   build-ios:
     runs-on: macos-latest
+    env:
+      CI: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,8 +22,8 @@ jobs:
       - name: Install Capacitor 5 iOS and Direct WebKit UDP Bridge
         run: |
           rm -rf ios
-          npm install
-          npm install "@capacitor/ios@^5.0.0" --legacy-peer-deps
+          npm install --no-audit --no-fund
+          npm install "@capacitor/ios@^5.0.0" --legacy-peer-deps --no-audit --no-fund
           npx cap add ios
           python3 -c '
           appdel = """import UIKit
@@ -153,7 +155,6 @@ jobs:
 
       - name: Build unsigned .app
         run: |
-          cd ios/App && pod install && cd ../..
           xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release -sdk iphoneos -derivedDataPath build IPHONEOS_DEPLOYMENT_TARGET=15.0 CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
 
       - name: Package IPA for TrollStore
