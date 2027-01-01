@@ -88,11 +88,21 @@ jobs:
           #import <Capacitor/Capacitor.h>
           CAP_PLUGIN(DmxUdpPlugin, "DmxUdp", CAP_PLUGIN_METHOD(send, CAPPluginReturnPromise);)
           """
+          vc = """import UIKit
+          import Capacitor
+
+          class ViewController: CAPBridgeViewController {
+              override open func capacitorDidLoad() {
+                  bridge?.registerPluginInstance(DmxUdpPlugin())
+              }
+          }
+          """
           open("ios/App/App/DmxUdpPlugin.swift", "w").write(swift)
           open("ios/App/App/DmxUdpPlugin.m", "w").write(objc)
+          open("ios/App/App/ViewController.swift", "w").write(vc)
           '
           gem install xcodeproj --no-document || true
-          ruby -e 'require "xcodeproj"; p = Xcodeproj::Project.open("ios/App/App.xcodeproj"); t = p.targets.first; g = p.main_group["App"]; t.add_file_references([g.new_file("DmxUdpPlugin.swift"), g.new_file("DmxUdpPlugin.m")]); p.save'
+          ruby -e 'require "xcodeproj"; p = Xcodeproj::Project.open("ios/App/App.xcodeproj"); t = p.targets.first; g = p.main_group["App"]; t.add_file_references([g.new_file("DmxUdpPlugin.swift"), g.new_file("DmxUdpPlugin.m"), g.new_file("ViewController.swift")]); p.save'
           /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'Art-Net and sACN lighting control'" ios/App/App/Info.plist || true
           /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" ios/App/App/Info.plist || true
           /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" ios/App/App/Info.plist || true
