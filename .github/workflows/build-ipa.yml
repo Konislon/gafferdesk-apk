@@ -1,40 +1,156 @@
 name: Build iOS IPA (TrollStore)
 
 on:
-  workflow_dispatch:
   push:
     branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
-  build-ipa:
+  build-ios:
     runs-on: macos-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Install dependencies and Capacitor iOS
+      - name: Prepare Capacitor iOS & Native Swift UDP Plugin
         run: |
+          rm -rf ios
           npm install
           npm install @capacitor/ios
-          npx cap add ios || true
-          npx cap sync ios
+          npx cap add ios
 
-      - name: Configure Info.plist for Local Network (Art-Net / sACN) and iPadOS 15
-        run: |
+          cat << 'EOF' > ios/App/App/DmxUdpPlugin.swift
+          import Foundation
+          import Capacitor
+          import Darwin
+
+          @objc(DmxUdpPlugin)
+          public class DmxUdpPlugin: CAPPlugin, CAPBridgedPlugin {
+              public let identifier = "DmxUdpPlugin"
+              public let jsName = "DmxUdp"
+              public let pluginMethods: [CAPPluginMethod] = [
+                  CAPPluginMethod(name: "send", returnType: CAPPluginReturnPromise)
+              ]
+
+              private var sock: Int32 = -1
+              private var running = false
+
+              override public func load() {
+                  setupSocket()
+              }
+
+              private func setupSocket() {
+                  if sock >= 0 { close(sock) }
+                  sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+                  guard sock >= 0 else { return }
+
+                  var yes: Int32 = 1
+                  setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+                  setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+                  var addr = sockaddr_in()
+                  addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                  addr.sin_family = sa_family_t(AF_INET)
+                  addr.sin_port = in_port_t(6454).bigEndian
+                  addr.sin_addr = in_addr(s_addr: INADDR_ANY)
+
+                  let bindRes = withUnsafePointer(to: &addr) {
+                      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                          bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                      }
+                  }
+                  if bindRes < 0 {
+                      addr.sin_port = 0
+                      _ = withUnsafePointer(to: &addr) {
+                          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                              bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                          }
+                      }
+                  }
+
+                  running = true
+                  DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+                      guard let self = self else { return }
+                      var buf = [UInt8](repeating: 0, count: 2048)
+                      var srcAddr = sockaddr_in()
+                      var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+
+                      while self.running && self.sock >= 0 {
+                          let n = withUnsafeMutablePointer(to: &srcAddr) {
+                              $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                                  recvfrom(self.sock, &buf, buf.count, 0, $0, &srcLen)
+                              }
+                          }
+                          if n > 0 {
+                              let data = Data(bytes: buf, count: n)
+                              let b64 = data.base64EncodedString()
+                              let ipStr = String(cString: inet_ntoa(srcAddr.sin_addr))
+                              self.notifyListeners("udpPacket", data: ["ip": ipStr, "data": b64])
+                          }
+                      }
+                  }
+              }
+
+              @objc func send(_ call: CAPPluginCall) {
+                  guard let b64 = call.getString("data"),
+                        let raw = Data(base64Encoded: b64) else {
+                      call.reject("Invalid base64 data")
+                      return
+                  }
+                  let ip = call.getString("ip") ?? "255.255.255.255"
+                  let port = UInt16(call.getInt("port") ?? 6454)
+
+                  if sock < 0 { setupSocket() }
+
+                  var dest = sockaddr_in()
+                  dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                  dest.sin_family = sa_family_t(AF_INET)
+                  dest.sin_port = port.bigEndian
+                  inet_pton(AF_INET, ip, &dest.sin_addr)
+
+                  raw.withUnsafeBytes { rawBuf in
+                      guard let ptr = rawBuf.baseAddress else { return }
+                      _ = withUnsafePointer(to: &dest) {
+                          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                              sendto(self.sock, ptr, raw.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                          }
+                      }
+                  }
+                  call.resolve()
+              }
+          }
+          EOF
+
+          ruby -e '
+            require "xcodeproj"
+            proj = Xcodeproj::Project.open("ios/App/App.xcodeproj")
+            target = proj.targets.first
+            group = proj.main_group["App"]
+            file = group.new_file("DmxUdpPlugin.swift")
+            target.add_file_references([file])
+            proj.save
+          ' || (gem install xcodeproj && ruby -e '
+            require "xcodeproj"
+            proj = Xcodeproj::Project.open("ios/App/App.xcodeproj")
+            target = proj.targets.first
+            group = proj.main_group["App"]
+            file = group.new_file("DmxUdpPlugin.swift")
+            target.add_file_references([file])
+            proj.save
+          ')
+
           PLIST="ios/App/App/Info.plist"
           /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'GafferDesk Pro использует локальную сеть для отправки Art-Net и sACN на световые ноды.'" "$PLIST" || true
-          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$PLIST" || true
-          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string '_artnet._udp'" "$PLIST" || true
           /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$PLIST" || true
           /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST" || true
 
-      - name: Build unsigned .app via xcodebuild
+          npx cap sync ios
+
+      - name: Build unsigned .app for iPadOS 15+
         run: |
           xcodebuild \
             -project ios/App/App.xcodeproj \
@@ -48,7 +164,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Package Payload into .ipa for TrollStore
+      - name: Package IPA for TrollStore
         run: |
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/App.app Payload/GafferDeskPro.app
