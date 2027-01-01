@@ -8,8 +8,10 @@ on:
 jobs:
   build-ios:
     runs-on: macos-latest
+    timeout-minutes: 10
     env:
       CI: true
+      COCOAPODS_DISABLE_STATS: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -151,7 +153,8 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string '_artnet._udp'" ios/App/App/Info.plist || true
           /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" ios/App/App/Info.plist || true
           /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" ios/App/App/Info.plist || true
-          npx cap sync ios
+          npx cap copy ios
+          cd ios/App && pod install --no-repo-update && cd ../..
 
       - name: Build unsigned .app
         run: |
